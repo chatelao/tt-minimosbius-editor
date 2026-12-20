@@ -795,3 +795,63 @@ With all hardware unknowns now resolved from `smunaut/ttsky-mini-mosbius`, `smun
 2. **UI Framework Choice:** Prefer **Preact + TypeScript** (recommended for minimal single-file bundle) or **React 19 + TypeScript**?
 3. **Flashing Transport (`Flash Chip [ui_in]`):** Keep `Flash Chip` behind a stubbed transport adapter with **Copy 48-Char Hex**, **Import Hex (`mosbius.html` compatible)**, and **Download YAML** in v1, or target a specific bridge (e.g., WebSerial / RP2040 Tiny Tapeout demo board)?
 4. **Floating-Gate Severity:** Should `OTA_LOAD_FLOATING` and `FLOATING_GATE` be hard-blocking `ERROR`s preventing hex export/flashing, or ack-able `WARNING`s?
+
+---
+
+## 15. Post-v0.5.0 Concept Fixes & Visual/Autorouting Restoration (Brief for Helium)
+
+> **Context:** Live verification of v0.5.0 on GitHub Pages (`https://chatelao.github.io/tt-minimosbius-editor/`) revealed that while the 192-bit RTL engine, DRC, YAML 1.2.2 codec, and Crossbar work accurately, two core UX features from PDF Figures 2–5 were lost in the initial UI pass:
+> 1. **Orthogonal signal & rail autorouting wires** between Swimlane/Canvas blocks (currently cards float disconnected with no visible wires).
+> 2. **Inline connection dropdowns mounted directly ON the terminal wires** (currently rendered as detached form lists next to/below symbols, with duplicate `[1A ▾] [1A]` badges on the 5T-OTA) and the **`Auto-Route`** button in `BusPopover`.
+
+Helium should implement the following 5 targeted upgrades without breaking any existing 192-bit RTL invariants or passing tests:
+
+### 15.1 Orthogonal Wire Autorouting Layer (`src/core/wire-router.ts`)
+- **Unified SVG Wire Overlay:** Both `SwimlanesView.tsx` and `CanvasView.tsx` must render a full-workspace `<svg class="wire-overlay">` layer behind/aligned with the stage columns and schematic symbols.
+- **Deterministic Pin Anchor Registry:** Every symbol terminal (`G`, `D`, `S`, `G+`, `G−`, `D+`, `D−`, `ua[1..5]`) exposes an exact anchor coordinate `(x, y, side: 'left' | 'right' | 'top' | 'bottom')` (computed via deterministic layout geometry or `ResizeObserver` against `data-pin-anchor="<deviceId>.<terminal>"`).
+- **Rail Wires (`VAPWR` & `VGND`):** Whenever `vdd_tie.closed` (PMOS `S↑`) or `gnd_tie.closed` (NMOS `S↓`) or 5T-OTA rails are active, draw crisp vertical power/ground wires directly from the transistor source stub to the top `VAPWR` rail banner or bottom `VGND` rail banner.
+- **Signal Net Channel Router:**
+  - Group connected terminals by `netlist.nodeToNet[node]`.
+  - For every net connecting `≥ 2` terminals (or a terminal + off-chip pad), route **orthogonal Manhattan polylines** (`M x1 y1 H xm V yTrack H x2 ...`) using dedicated horizontal track lanes (`yTrack` keyed by bus row `1..6` + sub-track offset) and inter-column vertical gutters so parallel nets never visually collide.
+  - Color each wire with `getBusLineHex(row, side, isBridged)`, using a **bold continuous stroke** (`3 px`) when `xAB` bridged and normal stroke (`2 px`) when split.
+  - Render filled **junction dots** (`r=3.5`) at T-junctions and small **crossing hops / red `×` crossing markers** when two orthogonal wires intersect (matching PDF Figure 4 Before → After so clicking `⚡ Auto-Order: Minimal Tension` visibly untangles wires from `N crossings → 0 crossings`).
+  - Expose `data-wire-net="<netId>"` and `data-wire-bus="<label>"` on each routed `<path>` for automated E2E verification.
+
+### 15.2 Inline Connection Dropdowns Directly ON the Wires (`PinWireDropdown.tsx`)
+- **Remove detached form lists & duplicate badges:** Eliminate the stacked `G: [4A ▾] / D: [2A ▾]` form rows and the redundant `[1A ▾] [1A]` double pills on the 5T-OTA.
+- **Wire-Mounted Interactive Pill (`[ 1A ▾ ]`):**
+  - Extend a horizontal wire stub directly from each Gate (left side of symbol) and Drain (right side of symbol), and mount a single compact color-coded pill **inline on the wire stub itself** (matching PDF Figures 3 & 4).
+  - Left portion of the pill shows the active net label (e.g. `2AB`, with `🔒` if pinned) and **clicking it opens `BusPopover`** (`Assign Bus Node`).
+  - Right caret (`▾`) opens the **hardware-filtered bus dropdown** directly on the wire:
+    - Lists all physically legal same-side buses (`1A..6A` / `1B..6B`, or `1–3` only for diff-pair/OTA gates).
+    - Includes a **"Bridge & Connect"** section showing opposite-side active nets on rows `1..6` (e.g., `2AB (Auto-Bridge 2A↔2B)`): selecting it atomically assigns the terminal to its same-side bus (`2A` or `2B`) AND closes `center_bridges['2A_2B']` in one Undoable command.
+    - Includes `NC` (disconnect).
+  - **Hardwired Invariant Preserved:** The 5T-OTA tail gate continues to render a fixed stub wire to `ua[0]` (`ibias`) with **zero** dropdown.
+
+### 15.3 Bus Auto-Router Engine (`src/core/bus-autorouter.ts`) & `BusPopover` Integration
+- **Restore `Auto-Route` in `BusPopover.tsx` (PDF Fig. 5):** Add the **`Auto-Route`** action button alongside `Pin Net (Locked)` and `Release`.
+- **Auto-Route Algorithm:**
+  - Respects `studio_ui.pin_locks`: **never** reassigns any terminal marked `Pin Net (Locked)`.
+  - Given a selected terminal/net (or global `Auto-Route Unpinned` action):
+    1. Identifies all terminals that belong to the same logical net (or are currently floating/unconnected on an active device).
+    2. Filters candidate bus rows `1..6` by hardware legality (`1–3` if any member is a diff-pair/OTA gate; Side-A/Side-B availability).
+    3. Scores candidate rows to minimize: (a) conflicts with already-occupied buses, (b) unnecessary `center_bridge` closures (prefer same-side routing when possible, auto-close bridge only when net spans Side A & Side B), and (c) accidental pad contention (`ua[1..5]`).
+    4. Runs a dry-run `runDrc()` check before committing; rejects any candidate that introduces a `VAPWR_VGND_SHORT` or hard-block `ERROR`.
+    5. Commits the chosen bus assignment + required bridge as a single Undoable `StudioStore` transaction.
+
+### 15.4 Live Deployment Polish Fixes (From GitHub Pages Verification)
+1. **Crossbar SVG Header Spacing (`CrossbarView.tsx`):**
+   - Increase main matrix column width (`colW: 30 → 36`) and shorten verbose column sublabels (`VAPWR / VGND` → `PWR`, `I_SRC P` → `I_P`, `I_SRC N` → `I_N`, `Bridge A-B` → `Br`) so zero column headers overlap.
+   - Increase 5T-OTA crossbar top padding (`topPad: 30 → 44`) so `G_L`, `D_L ↓`, `D_R ↓`, `G_R` labels have clear breathing room above row `1A`/`1B` switch circles.
+2. **Eliminate `/favicon.ico` 404 (`index.html`):**
+   - Add an inline SVG data-URI `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,..." />` to `index.html` so GitHub Pages serves zero console errors.
+
+### 15.5 Acceptance Criteria & Tests Required from Helium
+- **Unit Tests (`tests/unit/wire-router.test.ts`, `tests/unit/bus-autorouter.test.ts`):**
+  - `wire-router`: verifies every multi-terminal net produces valid orthogonal `<path>` geometry, `VAPWR`/`VGND` rail ties produce vertical rail wires, and distinct bus rows use non-overlapping Y-tracks.
+  - `bus-autorouter`: verifies `Pin Net (Locked)` terminals are never mutated, cross-side nets auto-close the required `center_bridge`, diff-pair/OTA gates only ever receive rows `1–3`, and zero `VAPWR_VGND_SHORT` errors are ever introduced.
+- **Playwright E2E Additions (`tests/e2e/studio.spec.ts`):**
+  - Assert Swimlanes and Canvas render non-empty `<path data-wire-net="...">` orthogonal wires for the Mini-555 preset (`1A`, `2AB`, `3AB`, `6AB`, `4B`).
+  - Assert inline wire dropdowns are attached directly to pin stubs with **no** duplicate `[1A ▾] [1A]` sibling pills.
+  - Assert clicking `Auto-Route` inside `BusPopover` assigns a legal, DRC-clean bus while leaving `Pin Net (Locked)` terminals untouched.
+  - Assert zero console errors (including zero `/favicon.ico` 404s) and zero bounding-box collisions among Crossbar SVG `<text>` header elements.
