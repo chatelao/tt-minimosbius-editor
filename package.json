@@ -1,0 +1,31 @@
+{
+  "name": "tt-minimosbius-studio",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "verify:hw": "tsx scripts/verify-hardware-map.ts"
+  },
+  "dependencies": {
+    "ajv": "^8.17.1",
+    "preact": "^10.26.2",
+    "yaml": "^2.7.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.51.1",
+    "@preact/preset-vite": "^2.10.2",
+    "@types/node": "^26.6.12",
+    "fast-check": "^3.23.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vite-plugin-singlefile": "^2.2.0",
+    "vitest": "^3.0.8"
+  }
+}

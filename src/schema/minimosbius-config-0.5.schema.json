@@ -1,0 +1,365 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://minimosbius.studio/schemas/minimosbius-config-0.5.schema.json",
+  "title": "Mini-MOSbius Studio Configuration Schema",
+  "type": "object",
+  "required": ["schema", "hardware_interface", "buses", "devices", "bitstream"],
+  "additionalProperties": false,
+  "$defs": {
+    "bus_a": { "type": "string", "enum": ["1A", "2A", "3A", "4A", "5A", "6A"] },
+    "bus_b": { "type": "string", "enum": ["1B", "2B", "3B", "4B", "5B", "6B"] },
+    "bus_any": { "oneOf": [{ "$ref": "#/$defs/bus_a" }, { "$ref": "#/$defs/bus_b" }] },
+    "bus_a_1_3": { "type": "string", "enum": ["1A", "2A", "3A"] },
+    "bus_b_1_3": { "type": "string", "enum": ["1B", "2B", "3B"] },
+    "mult_1_4": { "type": "integer", "enum": [1, 2, 3, 4] },
+    "mult_2_8": { "type": "integer", "enum": [2, 4, 6, 8] },
+    "switch_state": {
+      "type": "object",
+      "required": ["closed", "bit_index"],
+      "additionalProperties": false,
+      "properties": {
+        "closed": { "type": "boolean" },
+        "bit_index": { "type": ["integer", "null"], "minimum": 0, "maximum": 191 }
+      }
+    },
+    "standalone_fet_a": {
+      "type": "object",
+      "required": ["type", "mult", "gate", "drain", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "enum": ["pmos_programmable", "nmos_programmable"] },
+        "mult": { "$ref": "#/$defs/mult_1_4" },
+        "gate": { "type": "array", "items": { "$ref": "#/$defs/bus_a" }, "uniqueItems": true },
+        "drain": { "type": "array", "items": { "$ref": "#/$defs/bus_a" }, "uniqueItems": true },
+        "source": { "type": "array", "items": { "$ref": "#/$defs/bus_a" }, "uniqueItems": true },
+        "vdd_tie": { "$ref": "#/$defs/switch_state" },
+        "gnd_tie": { "$ref": "#/$defs/switch_state" }
+      }
+    },
+    "standalone_fet_b": {
+      "type": "object",
+      "required": ["type", "mult", "gate", "drain", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "enum": ["pmos_programmable", "nmos_programmable"] },
+        "mult": { "$ref": "#/$defs/mult_1_4" },
+        "gate": { "type": "array", "items": { "$ref": "#/$defs/bus_b" }, "uniqueItems": true },
+        "drain": { "type": "array", "items": { "$ref": "#/$defs/bus_b" }, "uniqueItems": true },
+        "source": { "type": "array", "items": { "$ref": "#/$defs/bus_b" }, "uniqueItems": true },
+        "vdd_tie": { "$ref": "#/$defs/switch_state" },
+        "gnd_tie": { "$ref": "#/$defs/switch_state" }
+      }
+    },
+    "diff_pair_device": {
+      "type": "object",
+      "required": ["type", "tail_mult", "rail_bypass", "left", "right"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "enum": ["pmos_diff_pair", "nmos_diff_pair"] },
+        "tail_mult": { "$ref": "#/$defs/mult_2_8" },
+        "rail_bypass": { "$ref": "#/$defs/switch_state" },
+        "left": {
+          "type": "object",
+          "required": ["fixed_mult", "gate", "drain"],
+          "additionalProperties": false,
+          "properties": {
+            "fixed_mult": { "const": 4 },
+            "gate": { "type": "array", "items": { "$ref": "#/$defs/bus_a_1_3" }, "uniqueItems": true },
+            "drain": { "type": "array", "items": { "$ref": "#/$defs/bus_a" }, "uniqueItems": true }
+          }
+        },
+        "right": {
+          "type": "object",
+          "required": ["fixed_mult", "gate", "drain"],
+          "additionalProperties": false,
+          "properties": {
+            "fixed_mult": { "const": 4 },
+            "gate": { "type": "array", "items": { "$ref": "#/$defs/bus_b_1_3" }, "uniqueItems": true },
+            "drain": { "type": "array", "items": { "$ref": "#/$defs/bus_b" }, "uniqueItems": true }
+          }
+        }
+      }
+    },
+    "current_source_a": {
+      "type": "object",
+      "required": ["type", "mult", "output", "bias_rail"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "enum": ["pmos_current_source", "nmos_current_source"] },
+        "mult": { "$ref": "#/$defs/mult_1_4" },
+        "output": { "type": "array", "items": { "$ref": "#/$defs/bus_a" }, "uniqueItems": true },
+        "bias_rail": { "type": "string", "enum": ["pmos_global_bias", "nmos_global_bias"] }
+      }
+    },
+    "current_source_b": {
+      "type": "object",
+      "required": ["type", "mult", "output", "bias_rail"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "enum": ["pmos_current_source", "nmos_current_source"] },
+        "mult": { "$ref": "#/$defs/mult_1_4" },
+        "output": { "type": "array", "items": { "$ref": "#/$defs/bus_b" }, "uniqueItems": true },
+        "bias_rail": { "type": "string", "enum": ["pmos_global_bias", "nmos_global_bias"] }
+      }
+    }
+  },
+  "properties": {
+    "schema": {
+      "type": "object",
+      "required": ["name", "version", "standard", "bit_mapping_complete"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "standard": { "const": "YAML 1.2.2" },
+        "bit_mapping_complete": { "type": "boolean" }
+      }
+    },
+    "hardware_interface": {
+      "type": "object",
+      "required": ["top_module", "shift_register", "analog_pins"],
+      "additionalProperties": false,
+      "properties": {
+        "top_module": { "const": "tt_um_tnt_mosbius" },
+        "pdk_target": { "type": "string", "enum": ["sky130", "gf180mcu"] },
+        "tile_footprint": { "const": "3x2" },
+        "analog_supply_v": { "type": "number", "enum": [3.3, 5.0] },
+        "shift_register": {
+          "type": "object",
+          "required": ["total_bits", "switch_polarity"],
+          "additionalProperties": false,
+          "properties": {
+            "clock_pin": { "type": "string" },
+            "reset_pin": { "type": "string" },
+            "data_in_pin": { "type": "string" },
+            "enable_pin": { "type": "string" },
+            "data_out_pin": { "type": "string" },
+            "total_bits": { "const": 192 },
+            "switch_polarity": { "const": "active_high" },
+            "bit_order": { "const": "lsb_ctrl0_msb_ctrl191" }
+          }
+        },
+        "analog_pins": {
+          "type": "object",
+          "required": ["ua[0]", "ua[1]", "ua[2]", "ua[3]", "ua[4]", "ua[5]"],
+          "additionalProperties": false,
+          "patternProperties": {
+            "^ua\\[[0-5]\\]$": {
+              "type": "object",
+              "required": ["pcb_pin", "bus", "function"],
+              "additionalProperties": false,
+              "properties": {
+                "pcb_pin": { "type": "string" },
+                "bus": { "oneOf": [{ "$ref": "#/$defs/bus_any" }, { "type": "null" }] },
+                "function": { "type": "string", "enum": ["reference_bias", "bus_io"] }
+              }
+            }
+          }
+        }
+      }
+    },
+    "studio_ui": {
+      "type": "object"
+    },
+    "buses": {
+      "type": "object",
+      "required": ["center_bridges", "power_ties"],
+      "additionalProperties": false,
+      "properties": {
+        "center_bridges": {
+          "type": "object",
+          "required": ["1A_1B", "2A_2B", "3A_3B", "4A_4B", "5A_5B", "6A_6B"],
+          "additionalProperties": false,
+          "properties": {
+            "1A_1B": { "$ref": "#/$defs/switch_state" },
+            "2A_2B": { "$ref": "#/$defs/switch_state" },
+            "3A_3B": { "$ref": "#/$defs/switch_state" },
+            "4A_4B": { "$ref": "#/$defs/switch_state" },
+            "5A_5B": { "$ref": "#/$defs/switch_state" },
+            "6A_6B": { "$ref": "#/$defs/switch_state" }
+          }
+        },
+        "power_ties": {
+          "type": "object",
+          "required": ["1B_VAPWR", "4A_VAPWR", "6B_VAPWR", "2A_VGND", "5B_VGND", "6A_VGND"],
+          "additionalProperties": false,
+          "properties": {
+            "1B_VAPWR": { "$ref": "#/$defs/switch_state" },
+            "4A_VAPWR": { "$ref": "#/$defs/switch_state" },
+            "6B_VAPWR": { "$ref": "#/$defs/switch_state" },
+            "2A_VGND": { "$ref": "#/$defs/switch_state" },
+            "5B_VGND": { "$ref": "#/$defs/switch_state" },
+            "6A_VGND": { "$ref": "#/$defs/switch_state" }
+          }
+        }
+      }
+    },
+    "devices": {
+      "type": "object",
+      "required": ["ota_5t", "standalone_mosfets", "diff_pairs", "current_sources"],
+      "additionalProperties": false,
+      "properties": {
+        "ota_5t": {
+          "type": "object",
+          "required": ["type", "tail_current_source", "pmos_active_load", "left", "right"],
+          "additionalProperties": false,
+          "properties": {
+            "type": { "const": "nmos_input_5t_ota" },
+            "tail_current_source": {
+              "type": "object",
+              "required": ["programmable", "mult", "bias_rail"],
+              "additionalProperties": false,
+              "properties": {
+                "programmable": { "const": true },
+                "mult": { "$ref": "#/$defs/mult_2_8" },
+                "bias_rail": { "const": "nmos_global_bias" }
+              }
+            },
+            "pmos_active_load": {
+              "type": "object",
+              "required": ["gates_permanently_joined", "left_diode_tie", "right_diode_tie"],
+              "additionalProperties": false,
+              "properties": {
+                "gates_permanently_joined": { "const": true },
+                "left_diode_tie": { "$ref": "#/$defs/switch_state" },
+                "right_diode_tie": { "$ref": "#/$defs/switch_state" }
+              }
+            },
+            "left": {
+              "type": "object",
+              "required": ["fixed_mult", "gate", "drain"],
+              "additionalProperties": false,
+              "properties": {
+                "fixed_mult": { "const": 4 },
+                "gate": { "type": "array", "items": { "$ref": "#/$defs/bus_a_1_3" }, "uniqueItems": true },
+                "drain": { "type": "array", "items": { "$ref": "#/$defs/bus_a" }, "uniqueItems": true }
+              }
+            },
+            "right": {
+              "type": "object",
+              "required": ["fixed_mult", "gate", "drain"],
+              "additionalProperties": false,
+              "properties": {
+                "fixed_mult": { "const": 4 },
+                "gate": { "type": "array", "items": { "$ref": "#/$defs/bus_b_1_3" }, "uniqueItems": true },
+                "drain": { "type": "array", "items": { "$ref": "#/$defs/bus_b" }, "uniqueItems": true }
+              }
+            }
+          }
+        },
+        "standalone_mosfets": {
+          "type": "object",
+          "required": ["pmos_left", "pmos_right", "nmos_left", "nmos_right"],
+          "additionalProperties": false,
+          "properties": {
+            "pmos_left": { "$ref": "#/$defs/standalone_fet_a" },
+            "pmos_right": { "$ref": "#/$defs/standalone_fet_b" },
+            "nmos_left": { "$ref": "#/$defs/standalone_fet_a" },
+            "nmos_right": { "$ref": "#/$defs/standalone_fet_b" }
+          }
+        },
+        "diff_pairs": {
+          "type": "object",
+          "required": ["pmos_dp", "nmos_dp"],
+          "additionalProperties": false,
+          "properties": {
+            "pmos_dp": { "$ref": "#/$defs/diff_pair_device" },
+            "nmos_dp": { "$ref": "#/$defs/diff_pair_device" }
+          }
+        },
+        "current_sources": {
+          "type": "object",
+          "required": ["mirp_a", "mirp_b", "mirn_a", "mirn_b"],
+          "additionalProperties": false,
+          "properties": {
+            "mirp_a": { "$ref": "#/$defs/current_source_a" },
+            "mirp_b": { "$ref": "#/$defs/current_source_b" },
+            "mirn_a": { "$ref": "#/$defs/current_source_a" },
+            "mirn_b": { "$ref": "#/$defs/current_source_b" }
+          }
+        }
+      }
+    },
+    "offchip_breadboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "kind", "value", "nodes"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "kind": { "type": "string", "enum": ["resistor", "capacitor", "external_wire"] },
+              "value": { "type": "string" },
+              "nodes": { "type": "array", "items": { "type": "string" }, "minItems": 2 }
+            }
+          }
+        }
+      }
+    },
+    "bitstream": {
+      "type": "object",
+      "required": ["status", "hex_48", "hamming_weight", "flashable"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "type": "string", "enum": ["incomplete_bit_map", "blocked_by_drc", "ready"] },
+        "hex_48": {
+          "oneOf": [
+            { "type": "string", "pattern": "^[0-9a-fA-F]{48}$" },
+            { "type": "null" }
+          ]
+        },
+        "hamming_weight": { "type": ["integer", "null"], "minimum": 0, "maximum": 192 },
+        "flashable": { "type": "boolean" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "flashable": { "const": true } } },
+          "then": {
+            "properties": {
+              "status": { "const": "ready" },
+              "hex_48": { "type": "string", "pattern": "^[0-9a-fA-F]{48}$" },
+              "hamming_weight": { "type": "integer", "minimum": 0, "maximum": 192 }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "status": { "const": "ready" } } },
+          "then": {
+            "properties": {
+              "flashable": { "const": true }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "schema": {
+            "properties": {
+              "bit_mapping_complete": { "const": false }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "bitstream": {
+            "properties": {
+              "status": { "const": "incomplete_bit_map" },
+              "flashable": { "const": false },
+              "hex_48": { "type": "null" },
+              "hamming_weight": { "type": "null" }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
