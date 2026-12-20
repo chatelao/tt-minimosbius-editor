@@ -1,4 +1,5 @@
 import { compileBitstream, isSwitchClosed, parseHexToConfig, setSwitchClosed } from './bitstream';
+import { assignAndBridgeTerminal, autoRouteTerminal } from './bus-autorouter';
 import { runDrc } from './drc';
 import { extractNetlist } from './netlist';
 import { exportConfigToYaml, importConfigFromYaml } from './yaml-codec';
@@ -299,6 +300,19 @@ export class StudioStore {
       c.studio_ui.pin_locks[terminalKey] = !c.studio_ui.pin_locks[terminalKey];
       return c;
     });
+  }
+
+  autoRoutePin(deviceId: string, terminal: string): { ok: boolean; reason: string } {
+    const proposal = autoRouteTerminal(this.config, deviceId, terminal);
+    if (!proposal.ok || !proposal.nextConfig) {
+      return { ok: false, reason: proposal.reason };
+    }
+    this.commit(() => proposal.nextConfig!);
+    return { ok: true, reason: proposal.reason };
+  }
+
+  assignAndBridgePin(deviceId: string, terminal: string, row: number) {
+    this.commit((c) => assignAndBridgeTerminal(c, deviceId, terminal, row));
   }
 
   setPinBusSingle(deviceId: string, terminal: string, bus: BusId | null) {

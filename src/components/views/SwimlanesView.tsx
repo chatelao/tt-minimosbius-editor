@@ -1,16 +1,146 @@
 import { getActiveStageBlocks } from '../../core/auto-order';
+import { routeSignalWires, type PinAnchor } from '../../core/wire-router';
 import type { BusId } from '../../core/types';
 import { studioStore, type StudioDerivedState } from '../../core/store';
-import { getLegalBusesForTerminal } from '../../hardware/hardware-map';
-import { MosfetSvg, WidthStepper } from '../symbols/MosfetSvg';
-import { OtaSvg } from '../symbols/OtaSvg';
-import { CapacitorSvg, ResistorSvg } from '../symbols/PassiveSvg';
-import { getBusColor } from '../symbols/busColors';
+import { BRIDGE_IDS, getLegalBusesForTerminal } from '../../hardware/hardware-map';
+import { getBusLineHex, getRowFromBus } from '../symbols/busColors';
 import type { PopoverTarget } from './BusPopover';
 
 interface SwimlanesViewProps {
   state: StudioDerivedState;
   onOpenPopover: (target: PopoverTarget) => void;
+}
+
+const COL_W = 232;
+const RAIL_TOP_Y = 56;
+const RAIL_BOT_Y = 432;
+const SVG_H = 478;
+
+/** Crisp inline SVG dot-PMOS / no-dot-NMOS transistor centered at (cx, cy) */
+function InlineMosfet({
+  cx,
+  cy,
+  polarity,
+  topLabel,
+  botLabel,
+}: {
+  cx: number;
+  cy: number;
+  polarity: 'pmos' | 'nmos';
+  topLabel?: string;
+  botLabel?: string;
+}) {
+  const isPmos = polarity === 'pmos';
+  const stroke = '#334155';
+  // Gate enters from left at (cx - 26, cy)
+  // Top lead at (cx + 8, cy - 26), Bottom lead at (cx + 8, cy + 26)
+  return (
+    <g>
+      {/* Top lead */}
+      <line x1={cx + 8} y1={cy - 26} x2={cx + 8} y2={cy - 14} stroke={stroke} stroke-width="1.8" />
+      <line x1={cx - 4} y1={cy - 14} x2={cx + 8} y2={cy - 14} stroke={stroke} stroke-width="1.8" />
+      {/* Channel bar */}
+      <line x1={cx - 4} y1={cy - 16} x2={cx - 4} y2={cy + 16} stroke={stroke} stroke-width="2.2" />
+      {/* Bottom lead */}
+      <line x1={cx - 4} y1={cy + 14} x2={cx + 8} y2={cy + 14} stroke={stroke} stroke-width="1.8" />
+      <line x1={cx + 8} y1={cy + 14} x2={cx + 8} y2={cy + 26} stroke={stroke} stroke-width="1.8" />
+      {/* Gate bar */}
+      <line x1={cx - 10} y1={cy - 13} x2={cx - 10} y2={cy + 13} stroke={stroke} stroke-width="2" />
+      {/* Gate bubble (PMOS) or direct line (NMOS) */}
+      {isPmos ? (
+        <>
+          <circle cx={cx - 15} cy={cy} r="3.8" fill="#ffffff" stroke={stroke} stroke-width="1.8" />
+          <line x1={cx - 28} y1={cy} x2={cx - 19} y2={cy} stroke={stroke} stroke-width="1.8" />
+        </>
+      ) : (
+        <line x1={cx - 28} y1={cy} x2={cx - 10} y2={cy} stroke={stroke} stroke-width="1.8" />
+      )}
+      <text x={cx - 24} y={cy - 6} font-size="9" font-family="monospace" fill="#475569">
+        G
+      </text>
+      <text x={cx + 13} y={cy - 14} font-size="9" font-family="monospace" fill="#475569">
+        {topLabel ?? (isPmos ? 'S' : 'D')}
+      </text>
+      <text x={cx + 13} y={cy + 21} font-size="9" font-family="monospace" fill="#475569">
+        {botLabel ?? (isPmos ? 'D' : 'S')}
+      </text>
+    </g>
+  );
+}
+
+/** Compact green width pill with +/- click controls right next to the transistor channel (PDF Fig. 3) */
+function InlineWidthBadge({
+  x,
+  y,
+  mult,
+  legalMults,
+  label,
+  onChange,
+}: {
+  x: number;
+  y: number;
+  mult: number;
+  legalMults: readonly number[];
+  label: string;
+  onChange: (next: number) => void;
+}) {
+  const idx = legalMults.indexOf(mult);
+  return (
+    <foreignObject x={x} y={y - 12} width="78" height="24">
+      <div
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          background: '#ecfdf5',
+          border: '1px solid #86efac',
+          borderRadius: '5px',
+          fontSize: '10px',
+          fontWeight: 700,
+          color: '#166534',
+          height: '22px',
+          overflow: 'hidden',
+        }}
+      >
+        <button
+          type="button"
+          aria-label={`Decrease ${label}`}
+          disabled={idx <= 0}
+          onClick={() => idx > 0 && onChange(legalMults[idx - 1]!)}
+          style={{
+            border: 'none',
+            background: 'transparent',
+            padding: '0 5px',
+            cursor: idx > 0 ? 'pointer' : 'not-allowed',
+            color: '#166534',
+            fontWeight: 700,
+            opacity: idx > 0 ? 1 : 0.35,
+          }}
+        >
+          −
+        </button>
+        <span style={{ padding: '0 4px', minWidth: '22px', textAlign: 'center', fontFamily: 'var(--font-mono)' }}>
+          {mult}×
+        </span>
+        <button
+          type="button"
+          aria-label={`Increase ${label}`}
+          disabled={idx >= legalMults.length - 1}
+          onClick={() => idx < legalMults.length - 1 && onChange(legalMults[idx + 1]!)}
+          style={{
+            border: 'none',
+            background: 'transparent',
+            padding: '0 5px',
+            cursor: idx < legalMults.length - 1 ? 'pointer' : 'not-allowed',
+            color: '#166534',
+            fontWeight: 700,
+            opacity: idx < legalMults.length - 1 ? 1 : 0.35,
+          }}
+        >
+          +
+        </button>
+      </div>
+    </foreignObject>
+  );
 }
 
 export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
@@ -25,260 +155,798 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
     ...activeBlocks.map((b) => b.id).filter((id) => !config.studio_ui.stage_order.includes(id)),
   ];
 
-  const renderBusDropdown = (deviceId: string, terminal: string, currentBus: BusId | undefined, ariaLabel: string) => {
-    const legal = getLegalBusesForTerminal(deviceId, terminal);
-    const labelColor = currentBus ? getBusColor(currentBus, netlist.busLabels[currentBus]?.includes('AB')) : '#64748b';
+  const supplyLabel =
+    config.hardware_interface.pdk_target === 'sky130' ? 'VAPWR (+3.3V)' : 'VAPWR (+5.0V)';
+
+  if (orderedIds.length === 0) {
+    return (
+      <div class="panel-card" style={{ textAlign: 'center', padding: '44px' }}>
+        No active devices placed. Pick a template from <strong>Templates ▾</strong> or place silicon from the left
+        Singleton Silicon Inventory.
+      </div>
+    );
+  }
+
+  const svgW = Math.max(940, orderedIds.length * COL_W + 24);
+  const anchors: PinAnchor[] = [];
+
+  // Register pin anchors for every stage column so routeSignalWires connects shared nets dynamically
+  orderedIds.forEach((id, colIdx) => {
+    const x0 = 12 + colIdx * COL_W;
+    const cx = x0 + COL_W / 2;
+
+    if (id === 'offchip_rc') {
+      anchors.push({
+        id: 'pad.ua1',
+        node: 'bus:1A',
+        x: x0 + 168,
+        y: 252,
+        dir: 'right',
+        bus: '1A',
+        colIndex: colIdx,
+      });
+      anchors.push({
+        id: 'pad.ua2',
+        node: 'bus:3A',
+        x: x0 + 168,
+        y: 396,
+        dir: 'right',
+        bus: '3A',
+        colIndex: colIdx,
+      });
+    } else if (id === 'ota_5t') {
+      anchors.push({
+        id: 'ota_5t.left.gate',
+        node: 'ota_5t.left.gate',
+        x: cx - 72,
+        y: 252,
+        dir: 'left',
+        bus: ota.left.gate[0] ?? null,
+        colIndex: colIdx,
+      });
+      anchors.push({
+        id: 'ota_5t.right.gate',
+        node: 'ota_5t.right.gate',
+        x: cx + 76,
+        y: 252,
+        dir: 'right',
+        bus: ota.right.gate[0] ?? null,
+        colIndex: colIdx,
+      });
+      anchors.push({
+        id: 'ota_5t.right.drain',
+        node: 'ota_5t.right.drain',
+        x: cx + 76,
+        y: 204,
+        dir: 'right',
+        bus: ota.right.drain[0] ?? null,
+        colIndex: colIdx,
+      });
+      if (ota.left.drain[0]) {
+        anchors.push({
+          id: 'ota_5t.left.drain',
+          node: 'ota_5t.left.drain',
+          x: cx - 72,
+          y: 204,
+          dir: 'left',
+          bus: ota.left.drain[0],
+          colIndex: colIdx,
+        });
+      }
+    } else if (id === 'cmos_inverter') {
+      anchors.push({
+        id: 'pmos_left.gate',
+        node: 'pmos_left.gate',
+        x: cx - 44,
+        y: 174,
+        dir: 'left',
+        bus: fets.pmos_left.gate[0] ?? null,
+        colIndex: colIdx,
+      });
+      anchors.push({
+        id: 'nmos_left.gate',
+        node: 'nmos_left.gate',
+        x: cx - 44,
+        y: 326,
+        dir: 'left',
+        bus: fets.nmos_left.gate[0] ?? null,
+        colIndex: colIdx,
+      });
+      anchors.push({
+        id: 'pmos_left.drain',
+        node: 'pmos_left.drain',
+        x: cx + 10,
+        y: 250,
+        dir: 'right',
+        bus: fets.pmos_left.drain[0] ?? null,
+        colIndex: colIdx,
+      });
+      anchors.push({
+        id: 'nmos_left.drain',
+        node: 'nmos_left.drain',
+        x: cx + 10,
+        y: 250,
+        dir: 'right',
+        bus: fets.nmos_left.drain[0] ?? null,
+        colIndex: colIdx,
+      });
+    } else if (id === 'discharge_nmos' || id === 'nmos_right' || id === 'pmos_right' || id === 'pmos_left' || id === 'nmos_left') {
+      const fetId = id === 'discharge_nmos' ? 'nmos_right' : id;
+      const fet = fets[fetId as keyof typeof fets];
+      const cy = fet.type === 'pmos_programmable' ? 174 : 326;
+      anchors.push({
+        id: `${fetId}.gate`,
+        node: `${fetId}.gate`,
+        x: cx - 44,
+        y: cy,
+        dir: 'left',
+        bus: fet.gate[0] ?? null,
+        colIndex: colIdx,
+      });
+      anchors.push({
+        id: `${fetId}.drain`,
+        node: `${fetId}.drain`,
+        x: cx + 10,
+        y: cy - 36,
+        dir: 'right',
+        bus: fet.drain[0] ?? null,
+        colIndex: colIdx,
+      });
+    }
+  });
+
+  const routed = routeSignalWires(anchors, config, netlist, 396);
+
+  /** Inline wire-mounted dropdown pill (PDF Figures 3 & 4) */
+  const renderWirePillDropdown = (opts: {
+    x: number;
+    y: number;
+    deviceId: string;
+    terminal: string;
+    terminalNode: string;
+    currentBus: BusId | undefined;
+    ariaLabel: string;
+  }) => {
+    const legal = getLegalBusesForTerminal(opts.deviceId, opts.terminal);
+    const row = opts.currentBus ? getRowFromBus(opts.currentBus) : 1;
+    const bg = opts.currentBus ? getBusLineHex(row, 'CENTER', true) : '#64748b';
+    const lockKey = `${opts.deviceId}.${opts.terminal}`;
+    const locked = Boolean(config.studio_ui.pin_locks[lockKey]);
+
+    // Legal rows that can be bridged
+    const legalRows = [...new Set(legal.map((b) => getRowFromBus(b)))];
 
     return (
-      <select
-        aria-label={ariaLabel}
-        value={currentBus ?? ''}
-        onChange={(e) => {
-          const val = (e.currentTarget as HTMLSelectElement).value as BusId | '';
-          studioStore.setPinBusSingle(deviceId, terminal, val === '' ? null : val);
-        }}
-        style={{
-          background: currentBus ? labelColor : '#f1f5f9',
-          color: currentBus ? '#fff' : '#0f172a',
-          fontWeight: 700,
-          fontSize: '11px',
-          fontFamily: 'var(--font-mono)',
-          border: '1px solid var(--border-strong)',
-          borderRadius: '5px',
-          padding: '2px 5px',
-          cursor: 'pointer',
-        }}
-      >
-        <option value="" style={{ background: '#fff', color: '#0f172a' }}>
-          NC
-        </option>
-        {legal.map((b) => (
-          <option key={b} value={b} style={{ background: '#fff', color: '#0f172a' }}>
-            {netlist.busLabels[b]}
-          </option>
-        ))}
-      </select>
+      <foreignObject x={opts.x - 36} y={opts.y - 12} width="76" height="24" style={{ overflow: 'visible' }}>
+        <div
+          data-wire-dropdown={lockKey}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            background: bg,
+            borderRadius: '999px',
+            padding: '0 2px',
+            height: '22px',
+            boxShadow: '0 1px 3px rgba(15, 23, 42, 0.22)',
+          }}
+        >
+          <select
+            aria-label={opts.ariaLabel}
+            value={opts.currentBus ?? ''}
+            onChange={(e) => {
+              const val = (e.currentTarget as HTMLSelectElement).value;
+              if (val === '') {
+                studioStore.setPinBusSingle(opts.deviceId, opts.terminal, null);
+              } else if (val.startsWith('BRIDGE:')) {
+                const r = Number(val.slice('BRIDGE:'.length));
+                studioStore.assignAndBridgePin(opts.deviceId, opts.terminal, r);
+              } else {
+                studioStore.setPinBusSingle(opts.deviceId, opts.terminal, val as BusId);
+              }
+            }}
+            style={{
+              background: 'transparent',
+              color: '#ffffff',
+              border: 'none',
+              outline: 'none',
+              fontFamily: 'var(--font-mono)',
+              fontWeight: 700,
+              fontSize: '10px',
+              padding: '0 2px 0 6px',
+              cursor: 'pointer',
+              maxWidth: '58px',
+            }}
+          >
+            <option value="" style={{ background: '#fff', color: '#0f172a' }}>
+              NC
+            </option>
+            {legal.map((b) => (
+              <option key={b} value={b} style={{ background: '#fff', color: '#0f172a' }}>
+                {netlist.busLabels[b]}
+                {opts.currentBus === b ? ' ✓' : ''}
+              </option>
+            ))}
+            <optgroup label="Auto-Bridge A↔B" style={{ background: '#fff', color: '#0f172a' }}>
+              {legalRows.map((r) => (
+                <option key={`br-${r}`} value={`BRIDGE:${r}`} style={{ background: '#fff', color: '#0f172a' }}>
+                  {r}AB (Bridge)
+                </option>
+              ))}
+            </optgroup>
+          </select>
+          <button
+            type="button"
+            aria-label={`Inspect ${lockKey}`}
+            title={`Open Bus Inspector & Auto-Route (${lockKey})`}
+            onClick={(e) => {
+              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+              onOpenPopover({
+                deviceId: opts.deviceId,
+                terminal: opts.terminal,
+                terminalNode: opts.terminalNode,
+                currentBus: opts.currentBus ?? null,
+                anchorRect: rect,
+              });
+            }}
+            style={{
+              border: 'none',
+              background: 'rgba(255,255,255,0.22)',
+              color: '#fff',
+              borderRadius: '999px',
+              width: '15px',
+              height: '15px',
+              fontSize: '9px',
+              lineHeight: '15px',
+              padding: 0,
+              cursor: 'pointer',
+              marginRight: '2px',
+            }}
+          >
+            {locked ? '🔒' : '⚙'}
+          </button>
+        </div>
+      </foreignObject>
     );
   };
 
-  const renderInspectorPill = (deviceId: string, terminal: string, node: string, bus: BusId | undefined) => (
-    <button
-      type="button"
-      class="net-pill"
-      style={{ background: bus ? getBusColor(bus, netlist.busLabels[bus]?.includes('AB')) : '#94a3b8' }}
-      onClick={(e) => {
-        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-        onOpenPopover({ deviceId, terminal, terminalNode: node, currentBus: bus ?? null, anchorRect: rect });
-      }}
-      title="Open Bus Assignment & Bridge Inspector"
-    >
-      {bus ? netlist.busLabels[bus] : 'NC'}
-    </button>
-  );
-
-  const renderStageColumn = (id: string, idx: number) => {
-    if (id === 'offchip_rc') {
-      return (
-        <div key={id} class="swimlane-col" data-stage-id={id} style={{ borderStyle: 'dashed', background: '#f8fafc' }}>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: '12px', marginBottom: '8px' }}>
-              {idx + 1}. Off-Chip RC & Pads
-            </div>
-            {config.offchip_breadboard.components.map((c) => (
-              <div key={c.id} class="panel-card" style={{ padding: '7px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontWeight: 700, fontSize: '11px' }}>{c.id}</span>
-                  <span style={{ fontSize: '10px', fontFamily: 'var(--font-mono)' }}>{c.value}</span>
-                </div>
-                {c.kind === 'resistor' && <ResistorSvg />}
-                {c.kind === 'capacitor' && <CapacitorSvg />}
-                <div style={{ fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-                  {c.nodes.join(' → ')}
-                </div>
-              </div>
-            ))}
-          </div>
-          <div style={{ fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-            ua[1]→1A · ua[2]→3A · ua[5]→4B
-          </div>
-        </div>
-      );
-    }
-
-    if (id === 'ota_5t') {
-      return (
-        <div key={id} class="swimlane-col" data-stage-id={id}>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: '12px', marginBottom: '8px' }}>
-              {idx + 1}. Comparator (5T-OTA)
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '8px' }}>
-              <OtaSvg
-                leftDiodeTie={ota.pmos_active_load.left_diode_tie.closed}
-                rightDiodeTie={ota.pmos_active_load.right_diode_tie.closed}
-                tailMult={ota.tail_current_source.mult}
-              />
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '11px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>G+ (1–3A):</span>
-                <div style={{ display: 'flex', gap: '4px' }}>
-                  {renderBusDropdown('ota_5t', 'left.gate', ota.left.gate[0], 'OTA Left Gate Bus')}
-                  {renderInspectorPill('ota_5t', 'left.gate', 'ota_5t.left.gate', ota.left.gate[0])}
-                </div>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>G− (1–3B):</span>
-                <div style={{ display: 'flex', gap: '4px' }}>
-                  {renderBusDropdown('ota_5t', 'right.gate', ota.right.gate[0], 'OTA Right Gate Bus')}
-                  {renderInspectorPill('ota_5t', 'right.gate', 'ota_5t.right.gate', ota.right.gate[0])}
-                </div>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>D− Out (B):</span>
-                <div style={{ display: 'flex', gap: '4px' }}>
-                  {renderBusDropdown('ota_5t', 'right.drain', ota.right.drain[0], 'OTA Right Drain Bus')}
-                  {renderInspectorPill('ota_5t', 'right.drain', 'ota_5t.right.drain', ota.right.drain[0])}
-                </div>
-              </div>
-              {/* Hardwired ua[0] tail — NEVER exposes a bus dropdown */}
-              <div
-                data-testid="ota-tail-hardwired"
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  padding: '4px 6px',
-                  background: '#f8fafc',
-                  borderRadius: '5px',
-                  border: '1px solid var(--border-subtle)',
-                }}
-              >
-                <span>Tail Gate:</span>
-                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', fontWeight: 700 }}>
-                  ua[0] (Hardwired Bias)
-                </span>
-              </div>
-            </div>
-          </div>
-          <div style={{ marginTop: '8px' }}>
-            <WidthStepper
-              label="Tail"
-              mult={ota.tail_current_source.mult}
-              legalMults={[2, 4, 6, 8]}
-              onChange={(m) => studioStore.setDeviceMult('ota_5t', m)}
-            />
-          </div>
-        </div>
-      );
-    }
-
-    if (id === 'cmos_inverter') {
-      const pl = fets.pmos_left;
-      const nl = fets.nmos_left;
-      return (
-        <div key={id} class="swimlane-col" data-stage-id={id}>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: '12px', marginBottom: '8px' }}>
-              {idx + 1}. Inverter Stage (Side A)
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <MosfetSvg polarity="pmos" notation="dot_nodot" />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', alignItems: 'flex-end' }}>
-                {renderBusDropdown('pmos_left', 'gate', pl.gate[0], 'PMOS Left Gate Bus')}
-                <WidthStepper mult={pl.mult} legalMults={[1, 2, 3, 4]} onChange={(m) => studioStore.setDeviceMult('pmos_left', m)} />
-                {renderInspectorPill('pmos_left', 'drain', 'pmos_left.drain', pl.drain[0])}
-              </div>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <MosfetSvg polarity="nmos" notation="dot_nodot" />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', alignItems: 'flex-end' }}>
-                {renderBusDropdown('nmos_left', 'gate', nl.gate[0], 'NMOS Left Gate Bus')}
-                <WidthStepper mult={nl.mult} legalMults={[1, 2, 3, 4]} onChange={(m) => studioStore.setDeviceMult('nmos_left', m)} />
-                {renderBusDropdown('nmos_left', 'drain', nl.drain[0], 'NMOS Left Drain Bus')}
-              </div>
-            </div>
-          </div>
-          <div style={{ fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-            Dot = PMOS (○—|) · No-Dot = NMOS (—|)
-          </div>
-        </div>
-      );
-    }
-
-    if (id === 'discharge_nmos' || id === 'nmos_right' || id === 'pmos_right' || id === 'pmos_left' || id === 'nmos_left') {
-      const fetId = id === 'discharge_nmos' ? 'nmos_right' : id;
-      const fet = fets[fetId as keyof typeof fets];
-      const isPmos = fet.type === 'pmos_programmable';
-      return (
-        <div key={id} class="swimlane-col" data-stage-id={id}>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: '12px', marginBottom: '8px' }}>
-              {idx + 1}. {id === 'discharge_nmos' ? 'Discharge & Output' : fetId}
-            </div>
-            {id === 'discharge_nmos' && !config.studio_ui.placed_devices.pmos_right && (
-              <div
-                style={{
-                  border: '1.5px dashed #cbd5e1',
-                  borderRadius: '7px',
-                  padding: '8px',
-                  textAlign: 'center',
-                  fontSize: '10px',
-                  color: 'var(--text-muted)',
-                  marginBottom: '10px',
-                }}
-              >
-                Drop PMOS here (optional pull-up)
-              </div>
-            )}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <MosfetSvg polarity={isPmos ? 'pmos' : 'nmos'} notation="dot_nodot" />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'flex-end' }}>
-                <div style={{ fontSize: '11px' }}>
-                  G: {renderBusDropdown(fetId, 'gate', fet.gate[0], `${fetId} Gate Bus`)}
-                </div>
-                <div style={{ fontSize: '11px' }}>
-                  D: {renderBusDropdown(fetId, 'drain', fet.drain[0], `${fetId} Drain Bus`)}
-                </div>
-                <WidthStepper
-                  mult={fet.mult}
-                  legalMults={[1, 2, 3, 4]}
-                  onChange={(m) => studioStore.setDeviceMult(fetId, m)}
-                />
-              </div>
-            </div>
-          </div>
-          <div style={{ fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-            {id === 'discharge_nmos' ? 'Open-Drain → ua[5] (4B)' : `Side ${fetId.endsWith('left') ? 'A' : 'B'}`}
-          </div>
-        </div>
-      );
-    }
-
-    return null;
-  };
+  const hasOffchip = orderedIds.includes('offchip_rc');
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100%' }}>
-      <div class="rail-banner rail-vapwr">
-        <span>
-          {config.hardware_interface.pdk_target === 'sky130' ? 'VAPWR (+3.3V)' : 'VAPWR (+5.0V)'}
+    <div
+      class="panel-card"
+      style={{ padding: '10px', overflowX: 'auto', marginBottom: 0, background: '#ffffff' }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+        <strong style={{ fontSize: '12px' }}>
+          Schematic Editor — Current-Flow Swimlanes Mode
+        </strong>
+        <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+          Dot-PMOS (○—|) · No-Dot-NMOS (—|) · Click wire pill to route or ⚙ for Bridge/Auto-Route
         </span>
-        <span>Dot-PMOS (○—|) / No-Dot-NMOS (—|) · Inline Hardware-Filtered Pin Dropdowns</span>
       </div>
 
-      {orderedIds.length === 0 ? (
-        <div class="panel-card" style={{ textAlign: 'center', padding: '40px' }}>
-          No active devices placed. Pick a template from <strong>Templates</strong> or add silicon from the left inventory.
-        </div>
-      ) : (
-        <div class="swimlane-grid">{orderedIds.map((id, idx) => renderStageColumn(id, idx))}</div>
-      )}
+      <svg
+        width="100%"
+        viewBox={`0 0 ${svgW} ${SVG_H}`}
+        style={{ display: 'block', height: 'auto', maxHeight: 'calc(100vh - 180px)' }}
+        aria-label="Current-Flow Swimlanes Schematic"
+      >
+        {/* 1. Swimlane dashed column dividers & headers */}
+        {orderedIds.map((id, idx) => {
+          const x0 = 12 + idx * COL_W;
+          const b = blockMap.get(id)!;
+          return (
+            <g key={id} data-stage-id={id}>
+              <rect
+                x={x0 + 3}
+                y={8}
+                width={COL_W - 6}
+                height={SVG_H - 16}
+                rx="8"
+                fill="none"
+                stroke="#e2e8f0"
+                stroke-width="1.2"
+                stroke-dasharray="4 4"
+              />
+              <text
+                x={x0 + COL_W / 2}
+                y={26}
+                text-anchor="middle"
+                font-size="11"
+                font-weight="700"
+                fill="#334155"
+              >
+                ⋮⋮ {idx + 1}. {b.label}
+              </text>
+            </g>
+          );
+        })}
 
-      <div class="rail-banner rail-vgnd">
-        <span>VGND (0.0V)</span>
-        <span>Minimal-Tension Solver active for N ≤ 9 stages</span>
-      </div>
+        {/* 2. Continuous Top VAPWR (+3.3V) & Bottom VGND (0.0V) Power Rails */}
+        <line x1="28" y1={RAIL_TOP_Y} x2={svgW - 28} y2={RAIL_TOP_Y} stroke="#dc2626" stroke-width="2.6" />
+        <text
+          x={svgW / 2}
+          y={RAIL_TOP_Y - 7}
+          text-anchor="middle"
+          font-size="11"
+          font-weight="700"
+          font-family="monospace"
+          fill="#dc2626"
+        >
+          {supplyLabel}
+        </text>
+
+        <line x1="28" y1={RAIL_BOT_Y} x2={svgW - 28} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2.6" />
+        {/* Ground symbol */}
+        <line x1={svgW / 2} y1={RAIL_BOT_Y - 12} x2={svgW / 2} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
+        <line x1={svgW / 2 - 12} y1={RAIL_BOT_Y - 12} x2={svgW / 2 + 12} y2={RAIL_BOT_Y - 12} stroke="#1e293b" stroke-width="2" />
+        <line x1={svgW / 2 - 7} y1={RAIL_BOT_Y - 16} x2={svgW / 2 + 7} y2={RAIL_BOT_Y - 16} stroke="#1e293b" stroke-width="1.6" />
+        <text
+          x={svgW / 2}
+          y={RAIL_BOT_Y + 15}
+          text-anchor="middle"
+          font-size="11"
+          font-weight="700"
+          font-family="monospace"
+          fill="#1e293b"
+        >
+          VGND (0.0V)
+        </text>
+
+        {/* External feedback loop line under VGND (PDF Fig. 3) */}
+        {hasOffchip && orderedIds.includes('discharge_nmos') && (
+          <g>
+            <path
+              d={`M ${12 + orderedIds.indexOf('discharge_nmos') * COL_W + COL_W - 34} 282 L ${
+                12 + orderedIds.indexOf('discharge_nmos') * COL_W + COL_W - 14
+              } 282 L ${12 + orderedIds.indexOf('discharge_nmos') * COL_W + COL_W - 14} 464 L ${
+                12 + orderedIds.indexOf('offchip_rc') * COL_W + 78
+              } 464 L ${12 + orderedIds.indexOf('offchip_rc') * COL_W + 78} 438`}
+              fill="none"
+              stroke="#94a3b8"
+              stroke-width="1.4"
+              stroke-dasharray="4 3"
+            />
+            <text x={svgW * 0.32} y={461} font-size="9" font-family="monospace" fill="#64748b">
+              External feedback loop to V_C (ua[5] → ua[1])
+            </text>
+          </g>
+        )}
+
+        {/* 3. Dynamic Autorouted Orthogonal Signal Wires */}
+        <g data-testid="routed-wires-layer">
+          {routed.wires.map((w) => (
+            <g key={w.netId}>
+              <path
+                d={w.pathD}
+                fill="none"
+                stroke={w.color}
+                stroke-width={w.strokeWidth}
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                data-wire-net={w.netId}
+                data-wire-bus={w.label}
+              />
+              {w.junctions.map((j, ji) => (
+                <circle key={ji} cx={j.x} cy={j.y} r="3.5" fill={w.color} />
+              ))}
+            </g>
+          ))}
+          {routed.crossings.map((c, ci) => (
+            <g key={ci} data-wire-crossing="true">
+              <circle cx={c.x} cy={c.y} r="7" fill="#fef2f2" stroke="#dc2626" stroke-width="1.2" />
+              <text x={c.x} y={c.y + 3} text-anchor="middle" font-size="9" font-weight="700" fill="#dc2626">
+                ×
+              </text>
+            </g>
+          ))}
+        </g>
+
+        {/* 4. Stage Symbols & Vertical Rail Drops */}
+        {orderedIds.map((id, idx) => {
+          const x0 = 12 + idx * COL_W;
+          const cx = x0 + COL_W / 2;
+
+          if (id === 'offchip_rc') {
+            return (
+              <g key={id}>
+                <rect
+                  x={x0 + 18}
+                  y={108}
+                  width={136}
+                  height={284}
+                  rx="8"
+                  fill="#f8fafc"
+                  stroke="#94a3b8"
+                  stroke-width="1.3"
+                  stroke-dasharray="4 3"
+                />
+                <text x={x0 + 86} y={128} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
+                  Off-Chip Breadboard
+                </text>
+                {/* R_ext from VAPWR down to V_C */}
+                <line x1={x0 + 78} y1={RAIL_TOP_Y} x2={x0 + 78} y2={156} stroke="#dc2626" stroke-width="2" />
+                <polyline
+                  points={`${x0 + 78},156 ${x0 + 72},162 ${x0 + 84},170 ${x0 + 72},178 ${x0 + 84},186 ${x0 + 72},194 ${x0 + 78},200`}
+                  fill="none"
+                  stroke="#334155"
+                  stroke-width="1.8"
+                />
+                <text x={x0 + 92} y={178} font-size="10" font-weight="700" fill="#334155">
+                  R_ext
+                </text>
+                <text x={x0 + 92} y={190} font-size="9" fill="#64748b">
+                  (100kΩ)
+                </text>
+                <line x1={x0 + 78} y1={200} x2={x0 + 78} y2={316} stroke="#334155" stroke-width="1.8" />
+                {/* V_C node dot + ua[1] pad */}
+                <circle cx={x0 + 78} cy={252} r="3.5" fill="#0284c7" />
+                <text x={x0 + 36} y={248} font-size="10" font-weight="700" fill="#0f172a">
+                  V_C
+                </text>
+                <text x={x0 + 26} y={260} font-size="8" fill="#64748b">
+                  RC Timing
+                </text>
+                <line x1={x0 + 78} y1={252} x2={x0 + 178} y2={252} stroke="#0284c7" stroke-width="2" />
+                <rect x={x0 + 144} y={244} width="16" height="16" rx="2" fill="#fff" stroke="#334155" stroke-width="1.5" />
+                <text x={x0 + 152} y={272} text-anchor="middle" font-size="9" font-family="monospace" fill="#334155">
+                  ua[1]
+                </text>
+
+                {/* C_ext from V_C down to VGND */}
+                <line x1={x0 + 66} y1={316} x2={x0 + 90} y2={316} stroke="#334155" stroke-width="2.2" />
+                <line x1={x0 + 66} y1={324} x2={x0 + 90} y2={324} stroke="#334155" stroke-width="2.2" />
+                <text x={x0 + 96} y={320} font-size="10" font-weight="700" fill="#334155">
+                  C_ext
+                </text>
+                <text x={x0 + 96} y={332} font-size="9" fill="#64748b">
+                  (10nF)
+                </text>
+                <line x1={x0 + 78} y1={324} x2={x0 + 78} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
+
+                {/* ua[2] threshold pad */}
+                <rect x={x0 + 144} y={388} width="16" height="16" rx="2" fill="#fff" stroke="#334155" stroke-width="1.5" />
+                <text x={x0 + 152} y={416} text-anchor="middle" font-size="9" font-family="monospace" fill="#334155">
+                  ua[2]
+                </text>
+                <line x1={x0 + 160} y1={396} x2={x0 + 168} y2={396} stroke="#7c3aed" stroke-width="2" />
+              </g>
+            );
+          }
+
+          if (id === 'ota_5t') {
+            const leftTie = ota.pmos_active_load.left_diode_tie.closed;
+            const rightTie = ota.pmos_active_load.right_diode_tie.closed;
+            const floating = !leftTie && !rightTie;
+
+            return (
+              <g key={id}>
+                <rect
+                  x={x0 + 14}
+                  y={96}
+                  width={COL_W - 28}
+                  height={284}
+                  rx="8"
+                  fill="none"
+                  stroke="#cbd5e1"
+                  stroke-width="1.3"
+                />
+                <text x={cx} y={114} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
+                  Stage: 5T-OTA Comparator
+                </text>
+
+                {/* VAPWR vertical feeds to PMOS active load */}
+                <line x1={cx - 38} y1={RAIL_TOP_Y} x2={cx - 38} y2={132} stroke="#dc2626" stroke-width="2" />
+                <line x1={cx + 54} y1={RAIL_TOP_Y} x2={cx + 54} y2={132} stroke="#dc2626" stroke-width="2" />
+
+                {/* Active load PMOS pair */}
+                <InlineMosfet cx={cx - 46} cy={158} polarity="pmos" />
+                <InlineMosfet cx={cx + 46} cy={158} polarity="pmos" />
+
+                {/* Permanently joined PMOS mirror gate */}
+                <line
+                  x1={cx - 72}
+                  y1={158}
+                  x2={cx + 18}
+                  y2={158}
+                  stroke={floating ? '#d97706' : '#334155'}
+                  stroke-width="1.8"
+                  stroke-dasharray={floating ? '3 2' : undefined}
+                />
+                {/* Clickable Left Diode Tie (ctrl[190]) */}
+                <line
+                  x1={cx - 38}
+                  y1={194}
+                  x2={cx - 26}
+                  y2={194}
+                  stroke={leftTie ? '#16a34a' : '#cbd5e1'}
+                  stroke-width="1.8"
+                />
+                <line
+                  x1={cx - 26}
+                  y1={158}
+                  x2={cx - 26}
+                  y2={194}
+                  stroke={leftTie ? '#16a34a' : '#cbd5e1'}
+                  stroke-width="1.8"
+                />
+                <circle
+                  cx={cx - 26}
+                  cy={194}
+                  r="4"
+                  fill={leftTie ? '#16a34a' : '#fff'}
+                  stroke="#334155"
+                  stroke-width="1.2"
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => studioStore.toggleSwitch('ota.left_diode_tie')}
+                >
+                  <title>Toggle 5T-OTA Left Diode Tie (ctrl[190])</title>
+                </circle>
+
+                {/* Drain-to-drain links between PMOS load and NMOS diff pair */}
+                <line x1={cx - 38} y1={184} x2={cx - 38} y2={226} stroke="#334155" stroke-width="1.8" />
+                <line x1={cx + 54} y1={184} x2={cx + 54} y2={226} stroke="#334155" stroke-width="1.8" />
+
+                {/* Output D- wire stub right */}
+                <circle cx={cx + 54} cy={204} r="3.2" fill="#d97706" />
+                <line x1={cx + 54} y1={204} x2={cx + 82} y2={204} stroke="#d97706" stroke-width="2" />
+
+                {/* NMOS diff pair inputs (4x fixed) */}
+                <InlineMosfet cx={cx - 46} cy={252} polarity="nmos" />
+                <InlineMosfet cx={cx + 46} cy={252} polarity="nmos" />
+
+                {/* Common source tail node */}
+                <line x1={cx - 38} y1={278} x2={cx - 38} y2={292} stroke="#334155" stroke-width="1.8" />
+                <line x1={cx + 54} y1={278} x2={cx + 54} y2={292} stroke="#334155" stroke-width="1.8" />
+                <line x1={cx - 38} y1={292} x2={cx + 54} y2={292} stroke="#334155" stroke-width="1.8" />
+                <line x1={cx + 8} y1={292} x2={cx + 8} y2={308} stroke="#334155" stroke-width="1.8" />
+
+                {/* Tail NMOS hardwired to ua[0] (NO dropdown!) */}
+                <InlineMosfet cx={cx} cy={334} polarity="nmos" />
+                <line x1={cx + 8} y1={360} x2={cx + 8} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
+                <g data-testid="ota-tail-hardwired">
+                  <line x1={cx - 56} y1={334} x2={cx - 28} y2={334} stroke="#64748b" stroke-width="1.8" />
+                  <text x={cx - 86} y={337} font-size="9" font-family="monospace" font-weight="700" fill="#475569">
+                    ua[0]
+                  </text>
+                </g>
+                <InlineWidthBadge
+                  x={cx + 28}
+                  y={334}
+                  mult={ota.tail_current_source.mult}
+                  legalMults={[2, 4, 6, 8]}
+                  label="Tail"
+                  onChange={(m) => studioStore.setDeviceMult('ota_5t', m)}
+                />
+
+                {/* Inline wire-mounted dropdowns directly on the pin stubs */}
+                {renderWirePillDropdown({
+                  x: cx - 78,
+                  y: 252,
+                  deviceId: 'ota_5t',
+                  terminal: 'left.gate',
+                  terminalNode: 'ota_5t.left.gate',
+                  currentBus: ota.left.gate[0],
+                  ariaLabel: 'OTA Left Gate Bus',
+                })}
+                {renderWirePillDropdown({
+                  x: cx + 78,
+                  y: 274,
+                  deviceId: 'ota_5t',
+                  terminal: 'right.gate',
+                  terminalNode: 'ota_5t.right.gate',
+                  currentBus: ota.right.gate[0],
+                  ariaLabel: 'OTA Right Gate Bus',
+                })}
+                {renderWirePillDropdown({
+                  x: cx + 82,
+                  y: 204,
+                  deviceId: 'ota_5t',
+                  terminal: 'right.drain',
+                  terminalNode: 'ota_5t.right.drain',
+                  currentBus: ota.right.drain[0],
+                  ariaLabel: 'OTA Right Drain Bus',
+                })}
+              </g>
+            );
+          }
+
+          if (id === 'cmos_inverter') {
+            const pl = fets.pmos_left;
+            const nl = fets.nmos_left;
+            return (
+              <g key={id}>
+                {/* PMOS Pull-Up box */}
+                <rect x={x0 + 26} y={118} width={COL_W - 52} height={112} rx="8" fill="#fff" stroke="#e2e8f0" stroke-width="1.2" />
+                <text x={cx} y={136} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
+                  PMOS Pull-Up [pmos_left]
+                </text>
+                {pl.vdd_tie?.closed && (
+                  <line x1={cx + 8} y1={RAIL_TOP_Y} x2={cx + 8} y2={148} stroke="#dc2626" stroke-width="2" />
+                )}
+                <InlineMosfet cx={cx} cy={174} polarity="pmos" />
+                <InlineWidthBadge
+                  x={cx + 28}
+                  y={174}
+                  mult={pl.mult}
+                  legalMults={[1, 2, 3, 4]}
+                  label="PMOS Left"
+                  onChange={(m) => studioStore.setDeviceMult('pmos_left', m)}
+                />
+
+                {/* Shared Drain center vertical wire */}
+                <line x1={cx + 8} y1={200} x2={cx + 8} y2={300} stroke="#334155" stroke-width="2" />
+                <circle cx={cx + 8} cy={250} r="3.5" fill="#0d9488" />
+                <line x1={cx + 8} y1={250} x2={cx + 76} y2={250} stroke="#0d9488" stroke-width="2" />
+
+                {/* NMOS Pull-Down box */}
+                <rect x={x0 + 26} y={272} width={COL_W - 52} height={112} rx="8" fill="#fff" stroke="#e2e8f0" stroke-width="1.2" />
+                <text x={cx} y={290} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
+                  NMOS Pull-Down [nmos_left]
+                </text>
+                <InlineMosfet cx={cx} cy={326} polarity="nmos" />
+                {nl.gnd_tie?.closed && (
+                  <line x1={cx + 8} y1={352} x2={cx + 8} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
+                )}
+                <InlineWidthBadge
+                  x={cx + 28}
+                  y={326}
+                  mult={nl.mult}
+                  legalMults={[1, 2, 3, 4]}
+                  label="NMOS Left"
+                  onChange={(m) => studioStore.setDeviceMult('nmos_left', m)}
+                />
+
+                {/* Inline wire-mounted dropdowns directly on G & shared D wires */}
+                {renderWirePillDropdown({
+                  x: cx - 64,
+                  y: 174,
+                  deviceId: 'pmos_left',
+                  terminal: 'gate',
+                  terminalNode: 'pmos_left.gate',
+                  currentBus: pl.gate[0],
+                  ariaLabel: 'PMOS Left Gate Bus',
+                })}
+                {renderWirePillDropdown({
+                  x: cx - 64,
+                  y: 326,
+                  deviceId: 'nmos_left',
+                  terminal: 'gate',
+                  terminalNode: 'nmos_left.gate',
+                  currentBus: nl.gate[0],
+                  ariaLabel: 'NMOS Left Gate Bus',
+                })}
+                {renderWirePillDropdown({
+                  x: cx + 74,
+                  y: 250,
+                  deviceId: 'nmos_left',
+                  terminal: 'drain',
+                  terminalNode: 'nmos_left.drain',
+                  currentBus: nl.drain[0],
+                  ariaLabel: 'NMOS Left Drain Bus',
+                })}
+              </g>
+            );
+          }
+
+          if (id === 'discharge_nmos' || id === 'nmos_right' || id === 'pmos_right' || id === 'pmos_left' || id === 'nmos_left') {
+            const fetId = id === 'discharge_nmos' ? 'nmos_right' : id;
+            const fet = fets[fetId as keyof typeof fets];
+            const isPmos = fet.type === 'pmos_programmable';
+            const cy = isPmos ? 174 : 326;
+
+            return (
+              <g key={id}>
+                {id === 'discharge_nmos' && !config.studio_ui.placed_devices.pmos_right && (
+                  <g>
+                    <rect
+                      x={x0 + 28}
+                      y={118}
+                      width={COL_W - 56}
+                      height={108}
+                      rx="8"
+                      fill="#f8fafc"
+                      stroke="#cbd5e1"
+                      stroke-width="1.4"
+                      stroke-dasharray="4 4"
+                    />
+                    <text x={cx} y={168} text-anchor="middle" font-size="10" fill="#94a3b8">
+                      Drop PMOS here
+                    </text>
+                    <text x={cx} y={182} text-anchor="middle" font-size="9" fill="#94a3b8">
+                      — optional pull-up
+                    </text>
+                  </g>
+                )}
+
+                <rect
+                  x={x0 + 26}
+                  y={cy - 54}
+                  width={COL_W - 52}
+                  height={112}
+                  rx="8"
+                  fill="#fff"
+                  stroke="#e2e8f0"
+                  stroke-width="1.2"
+                />
+                <text x={cx} y={cy - 36} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
+                  {id === 'discharge_nmos' ? 'NMOS Discharge [M_DISCH]' : fetId}
+                </text>
+
+                {isPmos && fet.vdd_tie?.closed && (
+                  <line x1={cx + 8} y1={RAIL_TOP_Y} x2={cx + 8} y2={cy - 26} stroke="#dc2626" stroke-width="2" />
+                )}
+                <InlineMosfet cx={cx} cy={cy} polarity={isPmos ? 'pmos' : 'nmos'} />
+                {!isPmos && fet.gnd_tie?.closed && (
+                  <line x1={cx + 8} y1={cy + 26} x2={cx + 8} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
+                )}
+
+                <InlineWidthBadge
+                  x={cx + 28}
+                  y={cy}
+                  mult={fet.mult}
+                  legalMults={[1, 2, 3, 4]}
+                  label={fetId}
+                  onChange={(m) => studioStore.setDeviceMult(fetId, m)}
+                />
+
+                {/* Output wire to ua[5] pad for discharge_nmos */}
+                {id === 'discharge_nmos' && (
+                  <g>
+                    <path
+                      d={`M ${cx + 8} ${cy - 26} L ${cx + 8} 252 L ${x0 + COL_W - 42} 252`}
+                      fill="none"
+                      stroke="#ea580c"
+                      stroke-width="2.2"
+                    />
+                    <rect
+                      x={x0 + COL_W - 42}
+                      y={244}
+                      width="16"
+                      height="16"
+                      rx="2"
+                      fill="#fff"
+                      stroke="#334155"
+                      stroke-width="1.5"
+                    />
+                    <text
+                      x={x0 + COL_W - 34}
+                      y={272}
+                      text-anchor="middle"
+                      font-size="9"
+                      font-family="monospace"
+                      fill="#334155"
+                    >
+                      ua[5]
+                    </text>
+                  </g>
+                )}
+
+                {renderWirePillDropdown({
+                  x: cx - 64,
+                  y: cy,
+                  deviceId: fetId,
+                  terminal: 'gate',
+                  terminalNode: `${fetId}.gate`,
+                  currentBus: fet.gate[0],
+                  ariaLabel: `${fetId} Gate Bus`,
+                })}
+                {renderWirePillDropdown({
+                  x: id === 'discharge_nmos' ? cx + 48 : cx + 52,
+                  y: id === 'discharge_nmos' ? 252 : cy - 34,
+                  deviceId: fetId,
+                  terminal: 'drain',
+                  terminalNode: `${fetId}.drain`,
+                  currentBus: fet.drain[0],
+                  ariaLabel: `${fetId} Drain Bus`,
+                })}
+              </g>
+            );
+          }
+
+          return null;
+        })}
+      </svg>
     </div>
   );
 }

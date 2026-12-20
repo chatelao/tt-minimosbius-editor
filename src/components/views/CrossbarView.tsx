@@ -37,15 +37,23 @@ export function CrossbarView({ state }: CrossbarViewProps) {
   const [hoverInfo, setHoverInfo] = useState<string>('Hover or focus any switch node to inspect ctrl bit');
 
   const colCount = 27;
-  const colW = 30;
-  const leftPad = 48;
-  const topPad = 56;
+  const colW = 36;
+  const leftPad = 52;
+  const topPad = 60;
   const rowH = 30;
-  const svgW = leftPad + colCount * colW + 48;
-  const svgH = topPad + 6 * rowH + 62;
+  const svgW = leftPad + colCount * colW + 52;
+  const svgH = topPad + 6 * rowH + 64;
 
   const colX = (colIdx: number) => leftPad + colIdx * colW + colW / 2;
   const rowY = (row: number) => topPad + (row - 1) * rowH + 16;
+
+  const shortColLabel = (raw: string): string => {
+    if (raw === 'VAPWR / VGND') return 'PWR';
+    if (raw === 'I_SRC P') return 'I_P';
+    if (raw === 'I_SRC N') return 'I_N';
+    if (raw === 'Bridge A-B') return 'Br';
+    return raw;
+  };
 
   // Group main switches by columnIndex for column line rendering
   const colsMeta = Array.from({ length: colCount }, (_, idx) => {
@@ -54,7 +62,7 @@ export function CrossbarView({ state }: CrossbarViewProps) {
     return {
       colIdx: idx,
       group: first.columnGroup,
-      label: first.columnLabel,
+      label: shortColLabel(first.columnLabel),
       terminalType: first.terminalType,
       side: first.side,
       switches: sws,
@@ -284,10 +292,10 @@ export function CrossbarView({ state }: CrossbarViewProps) {
       <div class="panel-card" style={{ marginBottom: 0 }}>
         <div class="panel-title">Enhanced 5T-OTA Crossbar (20 Switches: 18 Bus + 2 Active-Load Ties)</div>
         <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap', alignItems: 'center' }}>
-          <svg width="500" height="210" viewBox="0 0 500 210" aria-label="20-Switch 5T-OTA Crossbar">
-            <rect x="65" y="18" width="110" height="180" rx="6" fill="var(--band-nmos)" />
-            <rect x="195" y="18" width="110" height="180" rx="6" fill="var(--band-center)" />
-            <rect x="325" y="18" width="110" height="180" rx="6" fill="var(--band-nmos)" />
+          <svg width="500" height="228" viewBox="0 0 500 228" aria-label="20-Switch 5T-OTA Crossbar">
+            <rect x="65" y="18" width="110" height="198" rx="6" fill="var(--band-nmos)" />
+            <rect x="195" y="18" width="110" height="198" rx="6" fill="var(--band-center)" />
+            <rect x="325" y="18" width="110" height="198" rx="6" fill="var(--band-nmos)" />
 
             <text x="120" y="14" text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
               Side A (5T-OTA +)
@@ -303,7 +311,7 @@ export function CrossbarView({ state }: CrossbarViewProps) {
             {[1, 2, 3, 4, 5, 6].map((row) => {
               const brId = BRIDGE_IDS[row - 1]!;
               const bridged = config.buses.center_bridges[brId].closed;
-              const y = 30 + (row - 1) * 28;
+              const y = 48 + (row - 1) * 28;
               return (
                 <g key={row}>
                   <text x="16" y={y + 4} font-size="10" font-weight="700" font-family="monospace" fill="#0f172a">
@@ -335,14 +343,14 @@ export function CrossbarView({ state }: CrossbarViewProps) {
             {/* Vertical OTA lines */}
             {otaBusCols.map((c) => (
               <g key={c.key}>
-                <text x={c.x} y={28} text-anchor="middle" font-size="9" font-weight="700" fill="#475569">
+                <text x={c.x} y={32} text-anchor="middle" font-size="9" font-weight="700" fill="#475569">
                   {c.label} {c.arrow}
                 </text>
                 <line
                   x1={c.x}
-                  y1={32}
+                  y1={38}
                   x2={c.x}
-                  y2={c.dashed ? 90 : 176}
+                  y2={c.dashed ? 110 : 194}
                   stroke="#64748b"
                   stroke-width="1.6"
                   stroke-dasharray={c.dashed ? '4 3' : undefined}
@@ -354,7 +362,7 @@ export function CrossbarView({ state }: CrossbarViewProps) {
             {HARDWARE_MAP.otaSwitches.map((sw) => {
               if (sw.terminal === 'left_diode_tie' || sw.terminal === 'right_diode_tie') {
                 const cx = 250;
-                const cy = sw.terminal === 'left_diode_tie' ? 74 : 122;
+                const cy = sw.terminal === 'left_diode_tie' ? 92 : 140;
                 const closed = isSwitchClosed(config, sw.id);
                 return (
                   <g key={sw.id}>
@@ -374,7 +382,7 @@ export function CrossbarView({ state }: CrossbarViewProps) {
                 );
               }
               const col = otaBusCols.find((c) => c.key === sw.terminal)!;
-              const cy = 30 + (sw.row - 1) * 28;
+              const cy = 48 + (sw.row - 1) * 28;
               const closed = isSwitchClosed(config, sw.id);
               const bridged = config.buses.center_bridges[BRIDGE_IDS[sw.row - 1]!].closed;
               return renderSwitchCircle({

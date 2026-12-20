@@ -195,7 +195,19 @@ export function BusPopover({ target, state, onClose }: BusPopoverProps) {
           })}
         </div>
 
-        <div style={{ display: 'flex', gap: '6px', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', gap: '6px', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            class="btn btn-success"
+            disabled={isLocked}
+            title={isLocked ? 'Unlock Pin Net to allow Auto-Route' : 'Find DRC-clean lowest-congestion legal bus'}
+            onClick={() => {
+              const res = studioStore.autoRoutePin(target.deviceId, target.terminal);
+              if (res.ok) onClose();
+            }}
+          >
+            Auto-Route
+          </button>
           <button
             type="button"
             class={`btn ${isLocked ? 'btn-primary' : ''}`}
@@ -211,7 +223,7 @@ export function BusPopover({ target, state, onClose }: BusPopoverProps) {
               onClose();
             }}
           >
-            Disconnect (NC)
+            Release
           </button>
         </div>
       </div>

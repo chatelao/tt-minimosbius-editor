@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+import { createBlankConfig, createMini555Preset } from '../../src/hardware/presets';
+import { extractNetlist } from '../../src/core/netlist';
+import { routeSignalWires, type PinAnchor } from '../../src/core/wire-router';
+import { assignAndBridgeTerminal, autoRouteTerminal } from '../../src/core/bus-autorouter';
+
+describe('Orthogonal Signal Wire Router', () => {
+  it('routes all shared Mini-555 nets as orthogonal polylines with junctions', () => {
+    const cfg = createMini555Preset();
+    const net = extractNetlist(cfg);
+    const anchors: PinAnchor[] = [
+      { id: 'pad.ua1', node: 'bus:1A', x: 180, y: 252, dir: 'right', bus: '1A', colIndex: 0 },
+      { id: 'ota_5t.left.gate', node: 'ota_5t.left.gate', x: 310, y: 252, dir: 'left', bus: '1A', colIndex: 1 },
+      { id: 'ota_5t.right.drain', node: 'ota_5t.right.drain', x: 460, y: 204, dir: 'right', bus: '2B', colIndex: 1 },
+      { id: 'pmos_left.gate', node: 'pmos_left.gate', x: 580, y: 174, dir: 'left', bus: '2A', colIndex: 2 },
+      { id: 'nmos_left.gate', node: 'nmos_left.gate', x: 580, y: 326, dir: 'left', bus: '2A', colIndex: 2 },
+    ];
+    const res = routeSignalWires(anchors, cfg, net);
+    expect(res.wires.length).toBe(2); // 1A net and 2AB net
+    const net2ab = res.wires.find((w) => w.label === '2AB');
+    expect(net2ab).toBeDefined();
+    expect(net2ab?.bridged).toBe(true);
+    expect(net2ab?.junctions.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('Bus Auto-Router & Atomic Cross-Side Bridging', () => {
+  it('auto-routes an unconnected terminal to a DRC-clean legal bus', () => {
+    const cfg = createBlankConfig();
+    const res = autoRouteTerminal(cfg, 'ota_5t', 'left.gate');
+    expect(res.ok).toBe(true);
+    expect(['1A', '2A', '3A']).toContain(res.bus);
+  });
+
+  it('strictly refuses to mutate a Pin Net (Locked) terminal', () => {
+    const cfg = createMini555Preset();
+    cfg.studio_ui.pin_locks['pmos_left.gate'] = true;
+    const res = autoRouteTerminal(cfg, 'pmos_left', 'gate');
+    expect(res.ok).toBe(false);
+    expect(res.reason).toContain('pinned');
+  });
+
+  it('assigns same-side bus and closes center bridge atomically', () => {
+    const cfg = createBlankConfig();
+    const next = assignAndBridgeTerminal(cfg, 'pmos_left', 'gate', 3);
+    expect(next.devices.standalone_mosfets.pmos_left.gate).toEqual(['3A']);
+    expect(next.buses.center_bridges['3A_3B'].closed).toBe(true);
+  });
+});

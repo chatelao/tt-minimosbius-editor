@@ -84,16 +84,27 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     await expect(page.locator('[data-switch-node="true"][aria-checked="true"]')).toHaveCount(16);
   });
 
-  test('verifies all interactive UI controls via browser automation', async ({ page }) => {
+  test('verifies all interactive UI controls, routed wires, and BusPopover Auto-Route via browser automation', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 820 });
     await page.goto('/');
 
-    // 1. PDK Target selector updates VAPWR rail banner
-    await page.getByLabel('PDK Target').selectOption('gf180mcu');
-    await expect(page.locator('.rail-vapwr')).toContainText('VAPWR (+5.0V)');
-    await page.getByLabel('PDK Target').selectOption('sky130');
-    await expect(page.locator('.rail-vapwr')).toContainText('VAPWR (+3.3V)');
+    // Verify orthogonal autorouted signal wires & inline wire-mounted dropdowns in Swimlanes
+    const routedWires = page.locator('[data-wire-net]');
+    expect(await routedWires.count()).toBeGreaterThanOrEqual(4);
+    expect(await page.locator('[data-wire-dropdown]').count()).toBeGreaterThanOrEqual(7);
 
-    // 2. Swimlanes inline dropdown & WidthStepper + Undo/Redo
+    // Capture visual verification screenshot of Swimlanes Mini-555 view
+    await page.screenshot({ path: 'test-results/swimlanes-mini555-verify.png' });
+
+    // 1. PDK Target selector updates VAPWR rail label
+    await page.getByLabel('PDK Target').selectOption('gf180mcu');
+    await expect(page.locator('.workspace-main')).toContainText('VAPWR (+5.0V)');
+    await page.getByLabel('PDK Target').selectOption('sky130');
+    await expect(page.locator('.workspace-main')).toContainText('VAPWR (+3.3V)');
+
+    // 2. Swimlanes inline wire dropdown + Undo/Redo
     await page.getByLabel('PMOS Left Gate Bus').selectOption('5A');
     await expect(page.getByLabel('PMOS Left Gate Bus')).toHaveValue('5A');
     await page.getByRole('button', { name: 'Undo' }).click();
@@ -104,9 +115,9 @@ test.describe('Mini-MOSbius Studio E2E', () => {
 
     // 3. WidthStepper increment/decrement
     await page.getByRole('button', { name: 'Increase Tail' }).click();
-    await expect(page.locator('[data-stage-id="ota_5t"]')).toContainText('4×');
+    await expect(page.locator('.workspace-main')).toContainText('4×');
     await page.getByRole('button', { name: 'Decrease Tail' }).click();
-    await expect(page.locator('[data-stage-id="ota_5t"]')).toContainText('2×');
+    await expect(page.locator('.workspace-main')).toContainText('2×');
 
     // 4. Auto-Order & Lock Order
     await page.getByRole('button', { name: '⚡ Auto-Order: Minimal Tension' }).click();
@@ -114,16 +125,18 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     await expect(page.getByRole('button', { name: '🔒 Order Locked' })).toBeVisible();
     await expect(page.getByRole('button', { name: '⚡ Auto-Order: Minimal Tension' })).toBeDisabled();
 
-    // 5. Canvas view + BusPopover Bridge A-B toggle & Pin Net lock
+    // 5. Canvas view + BusPopover Bridge A-B, Auto-Route & Pin Net lock
     await page.getByRole('tab', { name: 'Canvas' }).click();
     await expect(page.locator('.workspace-main')).toContainText('Off-Chip Breadboard');
     await page.getByRole('button', { name: '1A' }).first().click();
     const pop = page.getByRole('dialog', { name: 'Assign Bus Node' });
     await expect(pop).toBeVisible();
+    await expect(pop.getByRole('button', { name: 'Auto-Route' })).toBeEnabled();
     await pop.getByRole('button', { name: 'Split' }).click();
     await expect(pop.getByRole('button', { name: '🔒 1AB' })).toBeVisible();
     await pop.getByRole('button', { name: 'Pin Net' }).click();
     await expect(pop.getByRole('button', { name: '🔒 Pin Net (Locked)' })).toBeVisible();
+    await expect(pop.getByRole('button', { name: 'Auto-Route' })).toBeDisabled();
     await pop.getByRole('button', { name: 'Close popover' }).click();
     await expect(pop).toBeHidden();
 
