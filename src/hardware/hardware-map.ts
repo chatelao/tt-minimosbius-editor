@@ -1,7 +1,9 @@
 import type {
   BridgeId,
   BusA,
+  BusA13,
   BusB,
+  BusB13,
   BusId,
   ColumnGroup,
   HardwareMap,
@@ -14,8 +16,8 @@ import type {
 
 export const BUS_A_LIST: readonly BusA[] = ['1A', '2A', '3A', '4A', '5A', '6A'];
 export const BUS_B_LIST: readonly BusB[] = ['1B', '2B', '3B', '4B', '5B', '6B'];
-export const BUS_A_1_3: readonly BusA[] = ['1A', '2A', '3A'];
-export const BUS_B_1_3: readonly BusB[] = ['1B', '2B', '3B'];
+export const BUS_A_1_3: readonly BusA13[] = ['1A', '2A', '3A'];
+export const BUS_B_1_3: readonly BusB13[] = ['1B', '2B', '3B'];
 
 export const BRIDGE_IDS: readonly BridgeId[] = [
   '1A_1B',
