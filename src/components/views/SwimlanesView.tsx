@@ -309,7 +309,15 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
   }) => {
     const legal = getLegalBusesForTerminal(opts.deviceId, opts.terminal);
     const row = opts.currentBus ? getRowFromBus(opts.currentBus) : 1;
-    const bg = opts.currentBus ? getBusLineHex(row, 'CENTER', true) : '#64748b';
+    const aaPillColors: Record<number, string> = {
+      1: '#0369a1',
+      2: '#b45309',
+      3: '#6d28d9',
+      4: '#0f766e',
+      5: '#c2410c',
+      6: '#334155',
+    };
+    const bg = opts.currentBus ? (aaPillColors[row] ?? '#0369a1') : '#475569';
     const lockKey = `${opts.deviceId}.${opts.terminal}`;
     const locked = Boolean(config.studio_ui.pin_locks[lockKey]);
 
@@ -317,7 +325,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
     const legalRows = [...new Set(legal.map((b) => getRowFromBus(b)))];
 
     return (
-      <foreignObject x={opts.x - 36} y={opts.y - 12} width="76" height="24" style={{ overflow: 'visible' }}>
+      <foreignObject x={opts.x - 36} y={opts.y - 12} width="78" height="24" style={{ overflow: 'visible' }}>
         <div
           data-wire-dropdown={lockKey}
           style={{
@@ -326,8 +334,8 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
             background: bg,
             borderRadius: '999px',
             padding: '0 2px',
-            height: '22px',
-            boxShadow: '0 1px 3px rgba(15, 23, 42, 0.22)',
+            height: '23px',
+            boxShadow: '0 1px 3px rgba(15, 23, 42, 0.25)',
           }}
         >
           <select
@@ -351,7 +359,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
               outline: 'none',
               fontFamily: 'var(--font-mono)',
               fontWeight: 700,
-              fontSize: '10px',
+              fontSize: '10.5px',
               padding: '0 2px 0 6px',
               cursor: 'pointer',
               maxWidth: '58px',
@@ -363,7 +371,6 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
             {legal.map((b) => (
               <option key={b} value={b} style={{ background: '#fff', color: '#0f172a' }}>
                 {netlist.busLabels[b]}
-                {opts.currentBus === b ? ' ✓' : ''}
               </option>
             ))}
             <optgroup label="Auto-Bridge A↔B" style={{ background: '#fff', color: '#0f172a' }}>
@@ -416,12 +423,12 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
       class="panel-card"
       style={{ padding: '10px', overflowX: 'auto', marginBottom: 0, background: '#ffffff' }}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
         <strong style={{ fontSize: '12px' }}>
           Schematic Editor — Current-Flow Swimlanes Mode
         </strong>
         <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-          Dot-PMOS (○—|) · No-Dot-NMOS (—|) · Click wire pill to route or ⚙ for Bridge/Auto-Route
+          Dot-PMOS (○—|) · No-Dot-NMOS (—|) · ⚙ for Bridge & Auto-Route
         </span>
       </div>
 
@@ -673,12 +680,22 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                 <circle
                   cx={cx - 26}
                   cy={194}
-                  r="4"
+                  r="4.5"
                   fill={leftTie ? '#16a34a' : '#fff'}
-                  stroke="#334155"
-                  stroke-width="1.2"
+                  stroke="#0f172a"
+                  stroke-width="1.4"
                   style={{ cursor: 'pointer' }}
+                  tabIndex={0}
+                  role="switch"
+                  aria-checked={leftTie}
+                  aria-label={`5T-OTA Left Diode Tie ctrl[190] ${leftTie ? 'Closed' : 'Open'}`}
                   onClick={() => studioStore.toggleSwitch('ota.left_diode_tie')}
+                  onKeyDown={(e) => {
+                    if (e.key === ' ' || e.key === 'Enter') {
+                      e.preventDefault();
+                      studioStore.toggleSwitch('ota.left_diode_tie');
+                    }
+                  }}
                 >
                   <title>Toggle 5T-OTA Left Diode Tie (ctrl[190])</title>
                 </circle>

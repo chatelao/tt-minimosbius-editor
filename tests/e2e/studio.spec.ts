@@ -28,12 +28,12 @@ test.describe('Mini-MOSbius Studio E2E', () => {
       await expect(page.getByTestId('global-status-pill')).toContainText(sample.expectedStatusPrefix);
 
       // Verify 48-char hex & Hamming weight in YAML / Hex inspector tab
-      await page.getByRole('button', { name: 'YAML / Hex', exact: true }).click();
+      await page.getByRole('tablist', { name: 'Inspector Tabs' }).getByRole('tab', { name: 'YAML / Hex' }).click();
       await expect(page.getByTestId('hex-48-readout')).toHaveText(sample.hex_48);
       await expect(page.locator('.sidebar-right')).toContainText(`Hamming weight: ${sample.expectedHamming}`);
 
       // Verify Crossbar closed dot count matches expected active switches
-      await page.getByRole('tab', { name: 'Crossbar' }).click();
+      await page.getByRole('tablist', { name: 'Workspace Views' }).getByRole('tab', { name: 'Crossbar' }).click();
       await expect(page.locator('[data-switch-node="true"]')).toHaveCount(170);
       await expect(page.locator('[data-switch-node="true"][aria-checked="true"]')).toHaveCount(
         sample.expectedClosedSwitches,
@@ -72,14 +72,14 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     await expect(page.locator('.sidebar-left')).toContainText('Standalone NMOS (0 / 2)');
 
     // Verify golden 48-char hex and Hamming weight
-    await page.getByRole('button', { name: 'YAML / Hex', exact: true }).click();
+    await page.getByRole('tablist', { name: 'Inspector Tabs' }).getByRole('tab', { name: 'YAML / Hex' }).click();
     await expect(page.getByTestId('hex-48-readout')).toHaveText(
       '4f0000007020000004000000000000000120080800844034',
     );
     await expect(page.locator('.sidebar-right')).toContainText('Hamming weight: 20');
 
     // Verify Crossbar 170 total nodes & 16 closed switches
-    await page.getByRole('tab', { name: 'Crossbar' }).click();
+    await page.getByRole('tablist', { name: 'Workspace Views' }).getByRole('tab', { name: 'Crossbar' }).click();
     await expect(page.locator('[data-switch-node="true"]')).toHaveCount(170);
     await expect(page.locator('[data-switch-node="true"][aria-checked="true"]')).toHaveCount(16);
   });
@@ -156,11 +156,16 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     await expect(page.getByTestId('global-status-pill')).toContainText('DRC OK');
 
     // 7. Crossbar direct switch toggle
-    await page.getByRole('tab', { name: 'Crossbar' }).click();
+    await page.getByRole('tablist', { name: 'Workspace Views' }).getByRole('tab', { name: 'Crossbar' }).click();
     const br1 = page.getByTestId('sw-bridge.1A_1B');
     const before = await br1.getAttribute('aria-checked');
     await br1.click();
     expect(await br1.getAttribute('aria-checked')).toBe(before === 'true' ? 'false' : 'true');
+
+    // Accessibility landmarks check
+    await expect(page.locator('a.skip-link')).toHaveCount(1);
+    await expect(page.getByRole('heading', { level: 1, name: 'Mini-MOSbius Studio' })).toBeVisible();
+    await expect(page.getByRole('status').first()).toContainText('Auto-Sync');
 
     // 8. Clear Matrix with confirmation dialog
     page.once('dialog', (d) => d.accept());

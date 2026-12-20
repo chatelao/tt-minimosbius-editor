@@ -115,9 +115,11 @@ export function RightInspector({ state }: RightInspectorProps) {
   return (
     <aside class="sidebar-right" aria-label="Inspector Dashboard">
       <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border-subtle)' }}>
-        <div class="tab-group" style={{ width: '100%' }}>
+        <div class="tab-group" role="tablist" aria-label="Inspector Tabs" style={{ width: '100%' }}>
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'crossbar'}
             class={`tab-btn ${tab === 'crossbar' ? 'active' : ''}`}
             style={{ flex: 1 }}
             onClick={() => setTab('crossbar')}
@@ -126,14 +128,18 @@ export function RightInspector({ state }: RightInspectorProps) {
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'drc'}
             class={`tab-btn ${tab === 'drc' ? 'active' : ''}`}
             style={{ flex: 1 }}
             onClick={() => setTab('drc')}
           >
-            Budget & DRC ({drc.issues.length})
+            DRC ({drc.issues.length})
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'yaml'}
             class={`tab-btn ${tab === 'yaml' ? 'active' : ''}`}
             style={{ flex: 1 }}
             onClick={() => setTab('yaml')}
@@ -169,12 +175,22 @@ export function RightInspector({ state }: RightInspectorProps) {
                       <circle
                         cx="140"
                         cy={y}
-                        r="5"
+                        r="6"
                         fill={bridged ? getBusLineHex(row, 'CENTER', true) : '#fff'}
-                        stroke="#334155"
-                        stroke-width="1.5"
+                        stroke="#0f172a"
+                        stroke-width="1.6"
                         style={{ cursor: 'pointer' }}
+                        tabIndex={0}
+                        role="switch"
+                        aria-checked={bridged}
+                        aria-label={`Bridge Row ${row} (${row}A↔${row}B) ${bridged ? 'Closed' : 'Open'}`}
                         onClick={() => studioStore.toggleBridge(brId)}
+                        onKeyDown={(e) => {
+                          if (e.key === ' ' || e.key === 'Enter') {
+                            e.preventDefault();
+                            studioStore.toggleBridge(brId);
+                          }
+                        }}
                       />
                       <line
                         x1="148"

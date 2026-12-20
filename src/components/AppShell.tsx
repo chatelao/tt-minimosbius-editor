@@ -13,8 +13,16 @@ export function AppShell() {
   const [popover, setPopover] = useState<PopoverTarget | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [showLeft, setShowLeft] = useState(true);
+  const [showRight, setShowRight] = useState(true);
   const [importText, setImportText] = useState('');
   const [importErrors, setImportErrors] = useState<string[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const announce = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2200);
+  };
 
   useEffect(() => {
     return studioStore.subscribe(() => {
@@ -24,18 +32,29 @@ export function AppShell() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (importOpen) setImportOpen(false);
+        if (settingsOpen) setSettingsOpen(false);
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        if (e.shiftKey) studioStore.redo();
-        else studioStore.undo();
+        if (e.shiftKey) {
+          studioStore.redo();
+          announce('Redid last change');
+        } else {
+          studioStore.undo();
+          announce('Undid last change');
+        }
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
         studioStore.redo();
+        announce('Redid last change');
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [importOpen, settingsOpen]);
 
   const { config, drc, netlist, canUndo, canRedo } = state;
   const activeView = config.studio_ui.active_view;
@@ -61,6 +80,7 @@ export function AppShell() {
       setImportErrors([]);
       setImportOpen(false);
       setImportText('');
+      announce('Imported 192-bit hex bitstream');
       return;
     }
 
@@ -72,14 +92,19 @@ export function AppShell() {
     setImportErrors([]);
     setImportOpen(false);
     setImportText('');
+    announce('Imported YAML 1.2.2 configuration');
   };
 
   return (
     <div class="studio-shell">
+      <a href="#main-content" class="skip-link">
+        Skip to schematic workspace
+      </a>
+
       <header class="studio-header">
         <div class="brand-group">
           <div>
-            <div class="brand-title">Mini-MOSbius Studio</div>
+            <h1 class="brand-title">Mini-MOSbius Studio</h1>
             <div class="brand-subtitle">
               Target: {config.hardware_interface.top_module} · 192-bit · YAML 1.2.2
             </div>
@@ -87,9 +112,11 @@ export function AppShell() {
           <select
             aria-label="PDK Target"
             value={config.hardware_interface.pdk_target}
-            onChange={(e) =>
-              studioStore.setPdkTarget((e.currentTarget as HTMLSelectElement).value as 'sky130' | 'gf180mcu')
-            }
+            onChange={(e) => {
+              const pdk = (e.currentTarget as HTMLSelectElement).value as 'sky130' | 'gf180mcu';
+              studioStore.setPdkTarget(pdk);
+              announce(`Switched PDK target to ${pdk.toUpperCase()}`);
+            }}
             class="btn"
           >
             <option value="sky130">SKY130 (3.3V VAPWR)</option>
@@ -97,75 +124,120 @@ export function AppShell() {
           </select>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span class={`status-pill ${statusClass}`} data-testid="global-status-pill">
+        <div class="toolbar-section">
+          <button
+            type="button"
+            class="btn"
+            aria-pressed={showLeft}
+            aria-label="Toggle Silicon Inventory sidebar"
+            onClick={() => setShowLeft((v) => !v)}
+          >
+            {showLeft ? '◧ Inventory' : '◻ Inventory'}
+          </button>
+          <button
+            type="button"
+            class="btn"
+            aria-pressed={showRight}
+            aria-label="Toggle Inspector sidebar"
+            onClick={() => setShowRight((v) => !v)}
+          >
+            {showRight ? '◨ Inspector' : '◻ Inspector'}
+          </button>
+          <span
+            class={`status-pill ${statusClass}`}
+            data-testid="global-status-pill"
+            role="status"
+            aria-live="polite"
+          >
             ● Auto-Sync 192-bit · {drc.statusText}
           </span>
         </div>
       </header>
 
-      <div class="toolbar-row">
-        <div class="tab-group" role="tablist" aria-label="Workspace Views">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeView === 'canvas'}
-            class={`tab-btn ${activeView === 'canvas' ? 'active' : ''}`}
-            onClick={() => studioStore.setView('canvas')}
-          >
-            Canvas
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeView === 'swimlanes'}
-            class={`tab-btn ${activeView === 'swimlanes' ? 'active' : ''}`}
-            onClick={() => studioStore.setView('swimlanes')}
-          >
-            Swimlanes
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeView === 'crossbar'}
-            class={`tab-btn ${activeView === 'crossbar' ? 'active' : ''}`}
-            onClick={() => studioStore.setView('crossbar')}
-          >
-            Crossbar
-          </button>
+      <nav class="toolbar-row" aria-label="Workspace toolbar">
+        <div class="toolbar-section">
+          <div class="tab-group" role="tablist" aria-label="Workspace Views">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === 'canvas'}
+              class={`tab-btn ${activeView === 'canvas' ? 'active' : ''}`}
+              onClick={() => studioStore.setView('canvas')}
+            >
+              Canvas
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === 'swimlanes'}
+              class={`tab-btn ${activeView === 'swimlanes' ? 'active' : ''}`}
+              onClick={() => studioStore.setView('swimlanes')}
+            >
+              Swimlanes
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === 'crossbar'}
+              class={`tab-btn ${activeView === 'crossbar' ? 'active' : ''}`}
+              onClick={() => studioStore.setView('crossbar')}
+            >
+              Crossbar
+            </button>
+          </div>
+
+          {activeView === 'swimlanes' && (
+            <>
+              <button
+                type="button"
+                class="btn btn-primary"
+                disabled={config.studio_ui.order_locked || blocks.length <= 1}
+                onClick={() => {
+                  const res = solveMinimalTensionOrder(blocks);
+                  studioStore.applyStageOrder(res.order);
+                  announce(`Auto-ordered ${blocks.length} stages (tension ${res.tension.toFixed(1)})`);
+                }}
+              >
+                ⚡ Auto-Order: Minimal Tension
+              </button>
+              <button
+                type="button"
+                aria-pressed={config.studio_ui.order_locked}
+                class={`btn ${config.studio_ui.order_locked ? 'btn-amber' : ''}`}
+                onClick={() => studioStore.toggleOrderLock()}
+              >
+                {config.studio_ui.order_locked ? '🔒 Order Locked' : 'Lock Order'}
+              </button>
+              <span class="metrics-badge" aria-label="Current wire tension and crossings">
+                Tension: {currentMetrics.tension.toFixed(1)} · {currentMetrics.crossings} Crossings
+              </span>
+            </>
+          )}
         </div>
 
-        {activeView === 'swimlanes' && (
-          <>
-            <button
-              type="button"
-              class="btn btn-primary"
-              disabled={config.studio_ui.order_locked || blocks.length <= 1}
-              onClick={() => {
-                const res = solveMinimalTensionOrder(blocks);
-                studioStore.applyStageOrder(res.order);
-              }}
-            >
-              ⚡ Auto-Order: Minimal Tension
-            </button>
-            <button
-              type="button"
-              class={`btn ${config.studio_ui.order_locked ? 'btn-amber' : ''}`}
-              onClick={() => studioStore.toggleOrderLock()}
-            >
-              {config.studio_ui.order_locked ? '🔒 Order Locked' : 'Lock Order'}
-            </button>
-            <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-secondary)' }}>
-              Tension: {currentMetrics.tension.toFixed(1)} · {currentMetrics.crossings} Crossings
-            </span>
-          </>
-        )}
-
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
-          <button type="button" class="btn" disabled={!canUndo} onClick={() => studioStore.undo()}>
+        <div class="toolbar-section">
+          <button
+            type="button"
+            class="btn"
+            disabled={!canUndo}
+            title="Undo (Ctrl+Z)"
+            onClick={() => {
+              studioStore.undo();
+              announce('Undid last change');
+            }}
+          >
             Undo
           </button>
-          <button type="button" class="btn" disabled={!canRedo} onClick={() => studioStore.redo()}>
+          <button
+            type="button"
+            class="btn"
+            disabled={!canRedo}
+            title="Redo (Ctrl+Shift+Z)"
+            onClick={() => {
+              studioStore.redo();
+              announce('Redid last change');
+            }}
+          >
             Redo
           </button>
 
@@ -175,13 +247,16 @@ export function AppShell() {
             value=""
             onChange={(e) => {
               const v = (e.currentTarget as HTMLSelectElement).value as PresetName;
-              if (v) studioStore.loadPreset(v);
+              if (v) {
+                studioStore.loadPreset(v);
+                announce(`Loaded template: ${v}`);
+              }
               (e.currentTarget as HTMLSelectElement).value = '';
             }}
           >
             <option value="">Templates ▾</option>
-            <option value="mini555">Mini-555 Relaxation Oscillator (DRC OK)</option>
-            <option value="mini555_warning">Mini-555 (Floating Load DRC Demo)</option>
+            <option value="mini555">Mini-555 Oscillator (DRC OK)</option>
+            <option value="mini555_warning">Mini-555 (DRC Warning Demo)</option>
             <option value="cmos_inverter">CMOS Inverter 1×/1× (Fig. 1)</option>
             <option value="blank">Blank Matrix</option>
           </select>
@@ -195,6 +270,7 @@ export function AppShell() {
             onClick={() => {
               if (window.confirm('Clear all 170 matrix switches and reset sizing to defaults?')) {
                 studioStore.clearMatrix();
+                announce('Cleared matrix');
               }
             }}
           >
@@ -204,32 +280,42 @@ export function AppShell() {
             Settings
           </button>
         </div>
-      </div>
+      </nav>
 
       <div class="workspace-body">
-        <InventorySidebar state={state} />
+        {showLeft && <InventorySidebar state={state} />}
 
-        <main class="workspace-main">
+        <main id="main-content" class="workspace-main" tabIndex={-1} aria-label={`${activeView} workspace`}>
           {activeView === 'canvas' && <CanvasView state={state} onOpenPopover={setPopover} />}
           {activeView === 'swimlanes' && <SwimlanesView state={state} onOpenPopover={setPopover} />}
           {activeView === 'crossbar' && <CrossbarView state={state} />}
         </main>
 
-        <RightInspector state={state} />
+        {showRight && <RightInspector state={state} />}
       </div>
 
       {popover && <BusPopover target={popover} state={state} onClose={() => setPopover(null)} />}
 
       {importOpen && (
         <div class="modal-backdrop" onClick={() => setImportOpen(false)}>
-          <div class="modal-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Import YAML or Hex">
+          <div
+            class="modal-card"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Import YAML or Hex"
+          >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
               <strong style={{ fontSize: '14px' }}>Import YAML 1.2.2 or 48-Char Hex Bitstream</strong>
-              <button type="button" class="btn" onClick={() => setImportOpen(false)}>
+              <button type="button" class="btn" aria-label="Close import dialog" onClick={() => setImportOpen(false)}>
                 ✕
               </button>
             </div>
+            <label htmlFor="import-textarea" style={{ display: 'block', fontSize: '12px', marginBottom: '6px', color: 'var(--text-secondary)' }}>
+              Paste a 48-char hex string (from mosbius.html) or a YAML 1.2.2 configuration:
+            </label>
             <textarea
+              id="import-textarea"
               rows={10}
               value={importText}
               onInput={(e) => setImportText((e.currentTarget as HTMLTextAreaElement).value)}
@@ -237,7 +323,10 @@ export function AppShell() {
               style={{ width: '100%', fontFamily: 'var(--font-mono)', fontSize: '11px', padding: '8px' }}
             />
             {importErrors.length > 0 && (
-              <div style={{ color: '#991b1b', background: '#fef2f2', padding: '8px', borderRadius: '6px', marginTop: '8px', fontSize: '11px' }}>
+              <div
+                role="alert"
+                style={{ color: '#7f1d1d', background: '#fef2f2', border: '1px solid #fca5a5', padding: '8px', borderRadius: '6px', marginTop: '8px', fontSize: '11px' }}
+              >
                 {importErrors.map((err, i) => (
                   <div key={i}>• {err}</div>
                 ))}
@@ -257,10 +346,16 @@ export function AppShell() {
 
       {settingsOpen && (
         <div class="modal-backdrop" onClick={() => setSettingsOpen(false)}>
-          <div class="modal-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Studio Settings">
+          <div
+            class="modal-card"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Studio Settings"
+          >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
               <strong style={{ fontSize: '14px' }}>Studio Settings</strong>
-              <button type="button" class="btn" onClick={() => setSettingsOpen(false)}>
+              <button type="button" class="btn" aria-label="Close settings dialog" onClick={() => setSettingsOpen(false)}>
                 ✕
               </button>
             </div>
@@ -280,6 +375,12 @@ export function AppShell() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {toast && (
+        <div class="toast-banner" role="status" aria-live="polite">
+          {toast}
         </div>
       )}
     </div>
