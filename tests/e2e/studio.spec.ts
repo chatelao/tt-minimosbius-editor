@@ -1,12 +1,62 @@
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
+import { build50PresetSamples } from './samples-50';
+
+const SAMPLES_50 = build50PresetSamples();
 
 test.describe('Mini-MOSbius Studio E2E', () => {
-  test('renders Mini-555 preset with DRC OK and exact 48-char hex across views', async ({ page }) => {
+  test('loads all 50 preset samples via Import UI and verifies hex, Hamming, DRC, and Crossbar dots', async ({
+    page,
+  }) => {
+    expect(SAMPLES_50).toHaveLength(50);
+
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
     await page.goto('/');
+
+    for (const sample of SAMPLES_50) {
+      // Open Import YAML / Hex modal and paste the 48-char hex sample
+      await page.getByRole('button', { name: 'Import YAML / Hex' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Import YAML or Hex' });
+      await expect(dialog).toBeVisible();
+      await dialog.locator('textarea').fill(sample.hex_48);
+      await dialog.getByRole('button', { name: 'Validate & Import' }).click();
+      await expect(dialog).toBeHidden();
+
+      // Verify DRC status pill
+      await expect(page.getByTestId('global-status-pill')).toContainText(sample.expectedStatusPrefix);
+
+      // Verify 48-char hex & Hamming weight in YAML / Hex inspector tab
+      await page.getByRole('button', { name: 'YAML / Hex', exact: true }).click();
+      await expect(page.getByTestId('hex-48-readout')).toHaveText(sample.hex_48);
+      await expect(page.locator('.sidebar-right')).toContainText(`Hamming weight: ${sample.expectedHamming}`);
+
+      // Verify Crossbar closed dot count matches expected active switches
+      await page.getByRole('tab', { name: 'Crossbar' }).click();
+      await expect(page.locator('[data-switch-node="true"]')).toHaveCount(170);
+      await expect(page.locator('[data-switch-node="true"][aria-checked="true"]')).toHaveCount(
+        sample.expectedClosedSwitches,
+      );
+    }
+
+    expect(errors).toHaveLength(0);
+  });
+
+  test('loads Mini-555 preset and verifies stages, inventory, hex, and Crossbar', async ({ page }) => {
+    await page.goto('/');
+    await page.getByLabel('Load Template').selectOption('blank');
     await expect(page.getByTestId('global-status-pill')).toContainText('DRC OK');
 
-    // Hardwired 5T-OTA tail gate must never expose a bus dropdown
+    await page.getByLabel('Load Template').selectOption('mini555');
+    await expect(page.getByTestId('global-status-pill')).toContainText('DRC OK');
+
+    // Verify Swimlanes stages & hardwired 5T-OTA tail
+    await expect(page.locator('[data-stage-id="offchip_rc"]')).toBeVisible();
+    await expect(page.locator('[data-stage-id="ota_5t"]')).toBeVisible();
+    await expect(page.locator('[data-stage-id="cmos_inverter"]')).toBeVisible();
+    await expect(page.locator('[data-stage-id="discharge_nmos"]')).toBeVisible();
+
     const tailBox = page.getByTestId('ota-tail-hardwired');
     await expect(tailBox).toContainText('ua[0]');
     await expect(tailBox.locator('select')).toHaveCount(0);
@@ -16,42 +66,93 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     const options = await pmosGateSelect.locator('option').allTextContents();
     expect(options.some((o) => o.includes('B') && !o.includes('AB'))).toBe(false);
 
-    // Switch to YAML / Hex tab and verify golden 48-char hex
+    // Verify depleted singleton inventory counters
+    await expect(page.locator('.sidebar-left')).toContainText('5T-OTA (0 / 1)');
+    await expect(page.locator('.sidebar-left')).toContainText('Standalone PMOS (1 / 2)');
+    await expect(page.locator('.sidebar-left')).toContainText('Standalone NMOS (0 / 2)');
+
+    // Verify golden 48-char hex and Hamming weight
     await page.getByRole('button', { name: 'YAML / Hex', exact: true }).click();
     await expect(page.getByTestId('hex-48-readout')).toHaveText(
       '4f0000007020000004000000000000000120080800844034',
     );
-  });
+    await expect(page.locator('.sidebar-right')).toContainText('Hamming weight: 20');
 
-  test('Crossbar renders exactly 150 + 20 = 170 physical switch nodes', async ({ page }) => {
-    await page.goto('/');
+    // Verify Crossbar 170 total nodes & 16 closed switches
     await page.getByRole('tab', { name: 'Crossbar' }).click();
-    const switchNodes = page.locator('[data-switch-node="true"]');
-    await expect(switchNodes).toHaveCount(170);
+    await expect(page.locator('[data-switch-node="true"]')).toHaveCount(170);
+    await expect(page.locator('[data-switch-node="true"][aria-checked="true"]')).toHaveCount(16);
   });
 
-  test('Click-to-Fix repairs Floating 5T-OTA Active Load and supports Undo', async ({ page }) => {
+  test('verifies all interactive UI controls via browser automation', async ({ page }) => {
     await page.goto('/');
+
+    // 1. PDK Target selector updates VAPWR rail banner
+    await page.getByLabel('PDK Target').selectOption('gf180mcu');
+    await expect(page.locator('.rail-vapwr')).toContainText('VAPWR (+5.0V)');
+    await page.getByLabel('PDK Target').selectOption('sky130');
+    await expect(page.locator('.rail-vapwr')).toContainText('VAPWR (+3.3V)');
+
+    // 2. Swimlanes inline dropdown & WidthStepper + Undo/Redo
+    await page.getByLabel('PMOS Left Gate Bus').selectOption('5A');
+    await expect(page.getByLabel('PMOS Left Gate Bus')).toHaveValue('5A');
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(page.getByLabel('PMOS Left Gate Bus')).toHaveValue('2A');
+    await page.getByRole('button', { name: 'Redo' }).click();
+    await expect(page.getByLabel('PMOS Left Gate Bus')).toHaveValue('5A');
+    await page.getByRole('button', { name: 'Undo' }).click();
+
+    // 3. WidthStepper increment/decrement
+    await page.getByRole('button', { name: 'Increase Tail' }).click();
+    await expect(page.locator('[data-stage-id="ota_5t"]')).toContainText('4×');
+    await page.getByRole('button', { name: 'Decrease Tail' }).click();
+    await expect(page.locator('[data-stage-id="ota_5t"]')).toContainText('2×');
+
+    // 4. Auto-Order & Lock Order
+    await page.getByRole('button', { name: '⚡ Auto-Order: Minimal Tension' }).click();
+    await page.getByRole('button', { name: 'Lock Order' }).click();
+    await expect(page.getByRole('button', { name: '🔒 Order Locked' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '⚡ Auto-Order: Minimal Tension' })).toBeDisabled();
+
+    // 5. Canvas view + BusPopover Bridge A-B toggle & Pin Net lock
+    await page.getByRole('tab', { name: 'Canvas' }).click();
+    await expect(page.locator('.workspace-main')).toContainText('Off-Chip Breadboard');
+    await page.getByRole('button', { name: '1A' }).first().click();
+    const pop = page.getByRole('dialog', { name: 'Assign Bus Node' });
+    await expect(pop).toBeVisible();
+    await pop.getByRole('button', { name: 'Split' }).click();
+    await expect(pop.getByRole('button', { name: '🔒 1AB' })).toBeVisible();
+    await pop.getByRole('button', { name: 'Pin Net' }).click();
+    await expect(pop.getByRole('button', { name: '🔒 Pin Net (Locked)' })).toBeVisible();
+    await pop.getByRole('button', { name: 'Close popover' }).click();
+    await expect(pop).toBeHidden();
+
+    // 6. Click-to-Fix + Settings Strict DRC Mode
     await page.getByLabel('Load Template').selectOption('mini555_warning');
     await expect(page.getByTestId('global-status-pill')).toContainText('DRC Warning');
+
+    await page.getByRole('button', { name: 'Settings' }).click();
+    const settings = page.getByRole('dialog', { name: 'Studio Settings' });
+    await settings.getByRole('checkbox').check();
+    await settings.getByRole('button', { name: 'Done' }).click();
+    await expect(page.getByTestId('global-status-pill')).toContainText('DRC Blocked');
 
     await page.getByRole('button', { name: 'Preview & Close Left Diode Tie' }).click();
     await expect(page.getByText('Zero new DRC errors')).toBeVisible();
     await page.getByRole('button', { name: 'Apply Fix' }).click();
     await expect(page.getByTestId('global-status-pill')).toContainText('DRC OK');
 
-    await page.getByRole('button', { name: 'Undo' }).click();
-    await expect(page.getByTestId('global-status-pill')).toContainText('DRC Warning');
-  });
+    // 7. Crossbar direct switch toggle
+    await page.getByRole('tab', { name: 'Crossbar' }).click();
+    const br1 = page.getByTestId('sw-bridge.1A_1B');
+    const before = await br1.getAttribute('aria-checked');
+    await br1.click();
+    expect(await br1.getAttribute('aria-checked')).toBe(before === 'true' ? 'false' : 'true');
 
-  test('Bus Popover toggles Bridge A-B and updates unified xAB label', async ({ page }) => {
-    await page.goto('/');
-    await page.getByRole('tab', { name: 'Canvas' }).click();
-    // Click 1A net pill on 5T-OTA left gate
-    await page.getByRole('button', { name: '1A' }).first().click();
-    await expect(page.getByRole('dialog', { name: 'Assign Bus Node' })).toBeVisible();
-    await page.getByRole('button', { name: 'Split' }).click();
-    await expect(page.getByRole('button', { name: '🔒 1AB' })).toBeVisible();
+    // 8. Clear Matrix with confirmation dialog
+    page.once('dialog', (d) => d.accept());
+    await page.getByRole('button', { name: 'Clear Matrix' }).click();
+    await expect(page.locator('[data-switch-node="true"][aria-checked="true"]')).toHaveCount(0);
   });
 
   test('Offline single-file dist/index.html loads with zero network requests', async ({ browser }) => {
