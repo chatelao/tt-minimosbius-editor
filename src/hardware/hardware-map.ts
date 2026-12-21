@@ -9,6 +9,7 @@ import type {
   HardwareMap,
   MainSwitchEntry,
   OtaSwitchEntry,
+  PdkTarget,
   PowerTieId,
   SizingFieldEntry,
   TerminalKind,
@@ -915,3 +916,43 @@ export function getLegalBusesForTerminal(deviceId: string, terminal: string): Bu
   }
   return [];
 }
+
+export type AnalogUaPin = 'ua[0]' | 'ua[1]' | 'ua[2]' | 'ua[3]' | 'ua[4]' | 'ua[5]';
+
+/**
+ * Latest Tiny Tapeout DevBoard A-Z PCB header pin letters for each board type:
+ * - SKY130: ttsky26c/tt_um_tnt_mosbius (slot 239)
+ * - GF180mcu: ttboat26/tt_um_tnt_mosbius (slot 454)
+ */
+export const ANALOG_PIN_MAPS: Record<
+  PdkTarget,
+  { boardRef: string; pins: Record<AnalogUaPin, string> }
+> = {
+  sky130: {
+    boardRef: 'ttsky26c',
+    pins: {
+      'ua[0]': 'K',
+      'ua[1]': 'C',
+      'ua[2]': 'J',
+      'ua[3]': 'D',
+      'ua[4]': 'G',
+      'ua[5]': 'F',
+    },
+  },
+  gf180mcu: {
+    boardRef: 'ttboat26',
+    pins: {
+      'ua[0]': 'A',
+      'ua[1]': 'B',
+      'ua[2]': 'C',
+      'ua[3]': 'D',
+      'ua[4]': 'E',
+      'ua[5]': 'F',
+    },
+  },
+};
+
+export function getPcbPinLabel(pdk: PdkTarget, ua: AnalogUaPin): string {
+  return ANALOG_PIN_MAPS[pdk].pins[ua];
+}
+

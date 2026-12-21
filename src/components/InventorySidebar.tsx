@@ -2,6 +2,7 @@ import type { StudioDerivedState } from '../core/store';
 import { studioStore } from '../core/store';
 import { MosfetSvg } from './symbols/MosfetSvg';
 import { OtaSvg } from './symbols/OtaSvg';
+import { ANALOG_PIN_MAPS } from '../hardware/hardware-map';
 import { CapacitorSvg, ResistorSvg } from './symbols/PassiveSvg';
 
 interface InventorySidebarProps {
@@ -289,9 +290,31 @@ export function InventorySidebar({ state }: InventorySidebarProps) {
             <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>1 nF – 10 µF</div>
           </div>
         </div>
-        <div style={{ fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-          Pads: ua[0]=ibias, ua[1]=1A, ua[2]=3A, ua[3]=5A, ua[4]=2B, ua[5]=4B
-        </div>
+        {(() => {
+          const map = ANALOG_PIN_MAPS[config.hardware_interface.pdk_target];
+          const entries: Array<[keyof typeof map.pins, string]> = [
+            ['ua[0]', 'ibias'],
+            ['ua[1]', '1A'],
+            ['ua[2]', '3A'],
+            ['ua[3]', '5A'],
+            ['ua[4]', '2B'],
+            ['ua[5]', '4B'],
+          ];
+          return (
+            <div style={{ fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+              <div style={{ fontWeight: 700, marginBottom: '2px', color: 'var(--text-primary)' }}>
+                DevBoard Pins ({map.boardRef})
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1px 6px' }}>
+                {entries.map(([ua, bus]) => (
+                  <div key={ua}>
+                    {ua}→<strong>{map.pins[ua]}</strong> ({bus})
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </aside>
   );

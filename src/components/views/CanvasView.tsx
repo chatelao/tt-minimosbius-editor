@@ -234,6 +234,7 @@ export function CanvasView({ state, onOpenPopover }: CanvasViewProps) {
                 leftDiodeTie={ota.pmos_active_load.left_diode_tie.closed}
                 rightDiodeTie={ota.pmos_active_load.right_diode_tie.closed}
                 tailMult={ota.tail_current_source.mult}
+                pcbPin={config.hardware_interface.analog_pins['ua[0]'].pcb_pin}
               />
             </div>
 
@@ -252,7 +253,7 @@ export function CanvasView({ state, onOpenPopover }: CanvasViewProps) {
                 onChange={(m) => studioStore.setDeviceMult('ota_5t', m)}
               />
               <span style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
-                Bias: ua[0] (hardwired)
+                Bias: ua[0] (Pin {config.hardware_interface.analog_pins['ua[0]'].pcb_pin}, hardwired)
               </span>
             </div>
           </div>
@@ -315,7 +316,7 @@ export function CanvasView({ state, onOpenPopover }: CanvasViewProps) {
                 </button>
               </div>
               <div style={{ marginTop: '6px', fontSize: '10px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
-                Bias: ua[0] (hardwired)
+                Bias: ua[0] (Pin {config.hardware_interface.analog_pins['ua[0]'].pcb_pin}, hardwired)
               </div>
             </div>
           );

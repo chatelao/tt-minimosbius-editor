@@ -11,7 +11,7 @@ import {
   createTwoTransistorPreset,
   type TwoTransistorPresetId,
 } from '../hardware/presets';
-import { HARDWARE_MAP } from '../hardware/hardware-map';
+import { ANALOG_PIN_MAPS, HARDWARE_MAP } from '../hardware/hardware-map';
 import type {
   BridgeId,
   BusA,
@@ -246,6 +246,10 @@ export class StudioStore {
     this.commit((c) => {
       c.hardware_interface.pdk_target = pdk;
       c.hardware_interface.analog_supply_v = pdk === 'sky130' ? 3.3 : 5.0;
+      const pinMap = ANALOG_PIN_MAPS[pdk].pins;
+      (Object.keys(pinMap) as Array<keyof typeof pinMap>).forEach((ua) => {
+        c.hardware_interface.analog_pins[ua].pcb_pin = pinMap[ua];
+      });
       return c;
     });
   }

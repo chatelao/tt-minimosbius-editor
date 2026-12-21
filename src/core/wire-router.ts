@@ -61,10 +61,17 @@ export function routeSignalWires(
   let trackSlot = 0;
 
   for (const [netId, group] of byNet.entries()) {
-    if (group.length < 2) continue;
+    // Deduplicate co-located anchors (e.g. shared CMOS inverter drain node)
+    const unique: PinAnchor[] = [];
+    for (const a of group) {
+      if (!unique.some((u) => Math.abs(u.x - a.x) < 1 && Math.abs(u.y - a.y) < 1)) {
+        unique.push(a);
+      }
+    }
+    if (unique.length < 2) continue;
 
     // Sort left-to-right, then top-to-bottom
-    const sorted = [...group].sort((a, b) => a.x - b.x || a.y - b.y);
+    const sorted = [...unique].sort((a, b) => a.x - b.x || a.y - b.y);
     const firstBus = sorted[0]!.bus!;
     const row = getRowFromBus(firstBus);
     const brId = BRIDGE_IDS[row - 1]!;
@@ -72,16 +79,14 @@ export function routeSignalWires(
     const label = netlist.busLabels[firstBus] ?? firstBus;
     const side: 'A' | 'B' | 'CENTER' = bridged ? 'CENTER' : firstBus.endsWith('A') ? 'A' : 'B';
     const color = getBusLineHex(row, side, bridged);
-    const strokeWidth = bridged ? 2.8 : 2.2;
+    const strokeWidth = bridged ? 2.6 : 2.1;
 
     const segments: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
     const junctions: Array<{ x: number; y: number }> = [];
-    const pathParts: string[] = [];
 
     const addSeg = (x1: number, y1: number, x2: number, y2: number) => {
       if (Math.abs(x1 - x2) < 0.5 && Math.abs(y1 - y2) < 0.5) return;
       segments.push({ x1, y1, x2, y2 });
-      pathParts.push(`M ${x1} ${y1} L ${x2} ${y2}`);
     };
 
     const minCol = Math.min(...sorted.map((a) => a.colIndex));
@@ -91,24 +96,51 @@ export function routeSignalWires(
       // Adjacent columns or same column: clean direct orthogonal routing
       const src = sorted[0]!;
       const targets = sorted.slice(1);
-      if (targets.length === 1 && targets[0]!.dir === 'right' && src.dir === 'right') {
-        const t = targets[0]!;
+      const rightTargets = targets.filter((t) => t.x > src.x + 1);
+      const sameXTargets = targets.filter((t) => Math.abs(t.x - src.x) <= 1);
+
+      if (rightTargets.length === 0) {
+        // Vertical same-column net
+        const allYs = [src.y, ...sameXTargets.map((t) => t.y)];
+        addSeg(src.x, Math.min(...allYs), src.x, Math.max(...allYs));
+      } else if (rightTargets.length === 1 && sameXTargets.length === 0 && Math.abs(src.y - rightTargets[0]!.y) < 2) {
+        // Straight horizontal connection
+        addSeg(src.x, src.y, rightTargets[0]!.x, rightTargets[0]!.y);
+      } else if (rightTargets.length === 1 && sameXTargets.length === 0 && rightTargets[0]!.dir === 'right' && src.dir === 'right') {
+        const t = rightTargets[0]!;
         addSeg(src.x, src.y, t.x, src.y);
         addSeg(t.x, src.y, t.x, t.y);
       } else {
-        const midX =
-          targets.length === 1 && Math.abs(src.y - targets[0]!.y) < 4
-            ? (src.x + targets[0]!.x) / 2
-            : Math.round((src.x + Math.min(...targets.map((t) => t.x))) / 2);
+        // Place the vertical trunk cleanly in the middle of the gap between src and the nearest right-side target
+        const trunkX = Math.round((src.x + Math.min(...rightTargets.map((t) => t.x))) / 2);
 
-        addSeg(src.x, src.y, midX, src.y);
-        const allYs = [src.y, ...targets.map((t) => t.y)];
-        addSeg(midX, Math.min(...allYs), midX, Math.max(...allYs));
-        for (const t of targets) {
-          addSeg(midX, t.y, t.x, t.y);
-        }
-        if (targets.length >= 2) {
-          junctions.push({ x: midX, y: src.y });
+        if (sameXTargets.length > 0) {
+          const leftYs = [src.y, ...sameXTargets.map((t) => t.y)];
+          const leftMinY = Math.min(...leftYs);
+          const leftMaxY = Math.max(...leftYs);
+          // Connect same-column anchors together first with a small stub to trunkX
+          addSeg(src.x, leftMinY, src.x, leftMaxY);
+          const branchY = src.y;
+          addSeg(src.x, branchY, trunkX, branchY);
+          junctions.push({ x: src.x, y: branchY });
+          const rightYs = [branchY, ...rightTargets.map((t) => t.y)];
+          addSeg(trunkX, Math.min(...rightYs), trunkX, Math.max(...rightYs));
+          for (const t of rightTargets) {
+            addSeg(trunkX, t.y, t.x, t.y);
+          }
+          if (rightTargets.length >= 2) {
+            junctions.push({ x: trunkX, y: branchY });
+          }
+        } else {
+          addSeg(src.x, src.y, trunkX, src.y);
+          const allYs = [src.y, ...rightTargets.map((t) => t.y)];
+          addSeg(trunkX, Math.min(...allYs), trunkX, Math.max(...allYs));
+          for (const t of rightTargets) {
+            addSeg(trunkX, t.y, t.x, t.y);
+          }
+          if (rightTargets.length >= 2) {
+            junctions.push({ x: trunkX, y: src.y });
+          }
         }
       }
     } else {
@@ -136,20 +168,32 @@ export function routeSignalWires(
       bridged,
       color,
       strokeWidth,
-      pathD: pathParts.join(' '),
+      pathD: '',
       segments,
       junctions,
     });
   }
 
   // Detect true orthogonal crossings (horizontal segment from wire A crossing vertical segment from wire B)
+  // Track crossing X coordinates per horizontal segment so we can emit clean semicircular "bump" hops.
   const crossings: WireCrossing[] = [];
+  const bumpsBySeg = new Map<string, number[]>();
+
+  const recordBump = (wireIdx: number, segIdx: number, cx: number) => {
+    const key = `${wireIdx}:${segIdx}`;
+    const list = bumpsBySeg.get(key) ?? [];
+    if (!list.some((x) => Math.abs(x - cx) < 1)) {
+      list.push(cx);
+      bumpsBySeg.set(key, list);
+    }
+  };
+
   for (let i = 0; i < wires.length; i++) {
     for (let j = i + 1; j < wires.length; j++) {
       const wa = wires[i]!;
       const wb = wires[j]!;
-      for (const sa of wa.segments) {
-        for (const sb of wb.segments) {
+      wa.segments.forEach((sa, sia) => {
+        wb.segments.forEach((sb, sib) => {
           const aHoriz = Math.abs(sa.y1 - sa.y2) < 0.5;
           const bVert = Math.abs(sb.x1 - sb.x2) < 0.5;
           const aVert = Math.abs(sa.x1 - sa.x2) < 0.5;
@@ -160,18 +204,60 @@ export function routeSignalWires(
             const y = sa.y1;
             const inX = x > Math.min(sa.x1, sa.x2) + 2 && x < Math.max(sa.x1, sa.x2) - 2;
             const inY = y > Math.min(sb.y1, sb.y2) + 2 && y < Math.max(sb.y1, sb.y2) - 2;
-            if (inX && inY) crossings.push({ x, y, netA: wa.netId, netB: wb.netId });
+            if (inX && inY) {
+              crossings.push({ x, y, netA: wa.netId, netB: wb.netId });
+              recordBump(i, sia, x);
+            }
           } else if (aVert && bHoriz) {
             const x = sa.x1;
             const y = sb.y1;
             const inX = x > Math.min(sb.x1, sb.x2) + 2 && x < Math.max(sb.x1, sb.x2) - 2;
             const inY = y > Math.min(sa.y1, sa.y2) + 2 && y < Math.max(sa.y1, sa.y2) - 2;
-            if (inX && inY) crossings.push({ x, y, netA: wa.netId, netB: wb.netId });
+            if (inX && inY) {
+              crossings.push({ x, y, netA: wa.netId, netB: wb.netId });
+              recordBump(j, sib, x);
+            }
           }
-        }
-      }
+        });
+      });
     }
   }
+
+  // Build final SVG pathD for each wire, inserting smooth upward semicircular hop arcs at crossings
+  const BUMP_R = 6;
+  wires.forEach((w, wi) => {
+    const parts: string[] = [];
+    w.segments.forEach((s, si) => {
+      const bumps = bumpsBySeg.get(`${wi}:${si}`);
+      const isHoriz = Math.abs(s.y1 - s.y2) < 0.5;
+      if (!isHoriz || !bumps || bumps.length === 0) {
+        parts.push(`M ${s.x1} ${s.y1} L ${s.x2} ${s.y2}`);
+        return;
+      }
+
+      const startX = Math.min(s.x1, s.x2);
+      const endX = Math.max(s.x1, s.x2);
+      const y = s.y1;
+      const sortedBumps = [...bumps].sort((a, b) => a - b);
+
+      let curX = startX;
+      parts.push(`M ${startX} ${y}`);
+      for (const bx of sortedBumps) {
+        const left = Math.max(curX, bx - BUMP_R);
+        const right = Math.min(endX, bx + BUMP_R);
+        if (left > curX) {
+          parts.push(`L ${left} ${y}`);
+        }
+        // Smooth upward semicircular arc (sweep-flag 1 goes clockwise -> over the top from left to right)
+        parts.push(`A ${BUMP_R} ${BUMP_R} 0 0 1 ${right} ${y}`);
+        curX = right;
+      }
+      if (curX < endX) {
+        parts.push(`L ${endX} ${y}`);
+      }
+    });
+    w.pathD = parts.join(' ');
+  });
 
   return { wires, crossings };
 }

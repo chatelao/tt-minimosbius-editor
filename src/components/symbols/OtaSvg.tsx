@@ -2,9 +2,10 @@ interface OtaSvgProps {
   leftDiodeTie: boolean;
   rightDiodeTie: boolean;
   tailMult: number;
+  pcbPin?: string;
 }
 
-export function OtaSvg({ leftDiodeTie, rightDiodeTie, tailMult }: OtaSvgProps) {
+export function OtaSvg({ leftDiodeTie, rightDiodeTie, tailMult, pcbPin = 'K' }: OtaSvgProps) {
   const floatingLoad = !leftDiodeTie && !rightDiodeTie;
   return (
     <svg width="168" height="126" viewBox="0 0 180 135" aria-label="5T-OTA Schematic">
@@ -89,9 +90,12 @@ export function OtaSvg({ leftDiodeTie, rightDiodeTie, tailMult }: OtaSvgProps) {
       <text x="90" y="120" text-anchor="middle" font-size="9" font-weight="700" fill="#166534">
         Tail {tailMult}×
       </text>
-      <line x1="28" y1="117" x2="64" y2="117" stroke="#64748b" stroke-width="1.5" />
-      <text x="4" y="120" font-size="9" font-family="monospace" fill="#475569">
+      <line x1="36" y1="117" x2="64" y2="117" stroke="#64748b" stroke-width="1.5" />
+      <text x="2" y="114" font-size="8.5" font-family="monospace" font-weight="700" fill="#475569">
         ua[0]
+      </text>
+      <text x="2" y="124" font-size="8" font-family="monospace" fill="#64748b">
+        Pin {pcbPin}
       </text>
     </svg>
   );

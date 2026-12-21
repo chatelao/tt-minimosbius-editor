@@ -47,3 +47,39 @@ describe('Bus Auto-Router & Atomic Cross-Side Bridging', () => {
     expect(next.buses.center_bridges['3A_3B'].closed).toBe(true);
   });
 });
+
+describe('Double-Wire Prevention & Crossing Bridge Bumps', () => {
+  it('deduplicates co-located shared-drain anchors and puts vertical trunk in column gap', () => {
+    const cfg = createMini555Preset();
+    const net = extractNetlist(cfg);
+    const anchors: PinAnchor[] = [
+      { id: 'pmos_left.drain', node: 'pmos_left.drain', x: 600, y: 250, dir: 'right', bus: '6A', colIndex: 2 },
+      { id: 'nmos_left.drain', node: 'nmos_left.drain', x: 600, y: 250, dir: 'right', bus: '6A', colIndex: 2 },
+      { id: 'nmos_right.gate', node: 'nmos_right.gate', x: 750, y: 326, dir: 'left', bus: '6B', colIndex: 3 },
+    ];
+    const res = routeSignalWires(anchors, cfg, net);
+    const net6ab = res.wires.find((w) => w.label === '6AB');
+    expect(net6ab).toBeDefined();
+    // Vertical segment must be in the column gap (~675), NOT at x=600
+    const verts = net6ab!.segments.filter((s) => Math.abs(s.x1 - s.x2) < 0.5);
+    expect(verts.length).toBe(1);
+    expect(verts[0]!.x1).toBe(675);
+  });
+
+  it('adds a semicircular hop/bump arc to horizontal wire at orthogonal crossing', () => {
+    const cfg = createMini555Preset();
+    const net = extractNetlist(cfg);
+    // Create an explicit crossing between 1A (horizontal) and 6AB (vertical)
+    const anchors: PinAnchor[] = [
+      { id: 'pad.ua1', node: 'bus:1A', x: 100, y: 250, dir: 'right', bus: '1A', colIndex: 0 },
+      { id: 'ota_5t.left.gate', node: 'ota_5t.left.gate', x: 300, y: 250, dir: 'left', bus: '1A', colIndex: 1 },
+      { id: 'pmos_left.drain', node: 'pmos_left.drain', x: 150, y: 150, dir: 'right', bus: '6A', colIndex: 0 },
+      { id: 'nmos_right.gate', node: 'nmos_right.gate', x: 250, y: 350, dir: 'left', bus: '6B', colIndex: 1 },
+    ];
+    const res = routeSignalWires(anchors, cfg, net);
+    expect(res.crossings.length).toBe(1);
+    const w1a = res.wires.find((w) => w.label === '1A')!;
+    expect(w1a.pathD).toMatch(/A 6 6 0 0 1/);
+  });
+});
+
