@@ -108,6 +108,26 @@ describe('Double-Wire Prevention & Crossing Bridge Bumps', () => {
     // Must feed externally into gate pill from the right (junction at (256, 174))
     expect(w1ab.junctions.some((j) => j.x === 256 && j.y === 174)).toBe(true);
   });
+
+  it('routes opposing top/bottom vertical pins via a single straight horizontal midline', () => {
+    const cfg = createMini555Preset();
+    cfg.devices.standalone_mosfets.nmos_right.drain = ['4B'];
+    cfg.devices.standalone_mosfets.pmos_right.drain = ['4B'];
+    const net = extractNetlist(cfg);
+    const anchors: PinAnchor[] = [
+      { id: 'nmos_right.drain', node: 'nmos_right.drain', x: 360, y: 263, dir: 'top', bus: '4B', colIndex: 1 },
+      { id: 'pmos_right.drain', node: 'pmos_right.drain', x: 580, y: 241, dir: 'bottom', bus: '4B', colIndex: 2 },
+    ];
+    const res = routeSignalWires(anchors, cfg, net);
+    const w4b = res.wires.find((w) => w.label === '4B')!;
+    expect(w4b).toBeDefined();
+    const horiz = w4b.segments.filter((s) => Math.abs(s.y1 - s.y2) < 0.5);
+    expect(horiz.length).toBe(1);
+    expect(horiz[0]!.y1).toBe(252);
+    expect(horiz[0]!.x1).toBe(360);
+    expect(horiz[0]!.x2).toBe(580);
+  });
 });
+
 
 

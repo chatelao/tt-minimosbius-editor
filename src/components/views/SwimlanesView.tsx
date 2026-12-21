@@ -343,7 +343,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
       const fet = fets[fetId as keyof typeof fets];
       const isPmos = fet.type === 'pmos_programmable';
       const cy = isPmos ? 174 : 326;
-      const facing = id === 'discharge_nmos' ? 'left' : resolveFetFacing(fetId, colIdx);
+      const facing = resolveFetFacing(fetId, colIdx);
       standaloneFacing.set(id, facing);
       const boxLeft = x0 + 26;
       const boxRight = x0 + COL_W - 26;
@@ -648,14 +648,15 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
         </text>
 
         <line x1="28" y1={RAIL_BOT_Y} x2={svgW - 28} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2.6" />
-        {/* Ground symbol */}
-        <line x1={svgW / 2} y1={RAIL_BOT_Y - 12} x2={svgW / 2} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
-        <line x1={svgW / 2 - 12} y1={RAIL_BOT_Y - 12} x2={svgW / 2 + 12} y2={RAIL_BOT_Y - 12} stroke="#1e293b" stroke-width="2" />
-        <line x1={svgW / 2 - 7} y1={RAIL_BOT_Y - 16} x2={svgW / 2 + 7} y2={RAIL_BOT_Y - 16} stroke="#1e293b" stroke-width="1.6" />
+        {/* Ground symbol (facing down) */}
+        <line x1={svgW / 2} y1={RAIL_BOT_Y} x2={svgW / 2} y2={RAIL_BOT_Y + 8} stroke="#1e293b" stroke-width="2" />
+        <line x1={svgW / 2 - 12} y1={RAIL_BOT_Y + 8} x2={svgW / 2 + 12} y2={RAIL_BOT_Y + 8} stroke="#1e293b" stroke-width="2" />
+        <line x1={svgW / 2 - 7} y1={RAIL_BOT_Y + 12} x2={svgW / 2 + 7} y2={RAIL_BOT_Y + 12} stroke="#1e293b" stroke-width="1.8" />
+        <line x1={svgW / 2 - 3} y1={RAIL_BOT_Y + 16} x2={svgW / 2 + 3} y2={RAIL_BOT_Y + 16} stroke="#1e293b" stroke-width="1.6" />
         <text
-          x={svgW / 2}
-          y={RAIL_BOT_Y + 15}
-          text-anchor="middle"
+          x={svgW / 2 + 20}
+          y={RAIL_BOT_Y + 14}
+          text-anchor="start"
           font-size="11"
           font-weight="700"
           font-family="monospace"
@@ -668,9 +669,9 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
         {hasOffchip && orderedIds.includes('discharge_nmos') && (
           <g>
             <path
-              d={`M ${12 + orderedIds.indexOf('discharge_nmos') * COL_W + COL_W - 26} 252 L ${
+              d={`M ${12 + orderedIds.indexOf('discharge_nmos') * COL_W + COL_W - 26} 234 L ${
                 12 + orderedIds.indexOf('discharge_nmos') * COL_W + COL_W - 10
-              } 252 L ${12 + orderedIds.indexOf('discharge_nmos') * COL_W + COL_W - 10} 464 L ${
+              } 234 L ${12 + orderedIds.indexOf('discharge_nmos') * COL_W + COL_W - 10} 464 L ${
                 12 + orderedIds.indexOf('offchip_rc') * COL_W + 78
               } 464 L ${12 + orderedIds.indexOf('offchip_rc') * COL_W + 78} 438`}
               fill="none"
@@ -1112,7 +1113,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
             const fet = fets[fetId as keyof typeof fets];
             const isPmos = fet.type === 'pmos_programmable';
             const cy = isPmos ? 174 : 326;
-            const facing = id === 'discharge_nmos' ? 'left' : standaloneFacing.get(id) ?? 'left';
+            const facing = standaloneFacing.get(id) ?? 'left';
             const sdX = facing === 'right' ? cx - 8 : cx + 8;
             const boxLeft = x0 + 26;
             const boxRight = x0 + COL_W - 26;
@@ -1225,14 +1226,14 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                 {id === 'discharge_nmos' && (
                   <g>
                     <path
-                      d={`M ${sdX} ${boxTop - PILL_H * 0.25} L ${sdX} 248 L ${x0 + COL_W - 42} 248`}
+                      d={`M ${sdX} ${boxTop - PILL_H * 0.25} L ${sdX} 234 L ${x0 + COL_W - 42} 234`}
                       fill="none"
                       stroke="#ea580c"
                       stroke-width="2.2"
                     />
                     <rect
                       x={x0 + COL_W - 42}
-                      y={240}
+                      y={226}
                       width="16"
                       height="16"
                       rx="2"
@@ -1242,7 +1243,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                     />
                     <text
                       x={x0 + COL_W - 34}
-                      y={266}
+                      y={213}
                       text-anchor="middle"
                       font-size="8.5"
                       font-family="monospace"
@@ -1253,7 +1254,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                     </text>
                     <text
                       x={x0 + COL_W - 34}
-                      y={275}
+                      y={222}
                       text-anchor="middle"
                       font-size="7.5"
                       font-family="monospace"

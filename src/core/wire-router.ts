@@ -156,6 +156,21 @@ export function routeSignalWires(
             junctions.push({ x: trunkX, y: ty });
           }
         }
+      } else if (vertPins.length >= 2 && horizPins.length === 0) {
+        // Vertical-to-vertical pins (e.g. NMOS top drain <-> PMOS bottom drain):
+        // route with a single straight horizontal line at the vertical midpoint
+        const ys = vertPins.map((v) => v.y);
+        const midY = Math.round((Math.min(...ys) + Math.max(...ys)) / 2);
+        const xs = vertPins.map((v) => v.x);
+        const minX = Math.min(...xs);
+        const maxX = Math.max(...xs);
+        addSeg(minX, midY, maxX, midY);
+        for (const v of vertPins) {
+          addSeg(v.x, v.y, v.x, midY);
+          if (v.x > minX + 1 && v.x < maxX - 1) {
+            junctions.push({ x: v.x, y: midY });
+          }
+        }
       } else if (rightTargets.length === 0) {
         // Vertical same-column net
         const allYs = [src.y, ...sameXTargets.map((t) => t.y)];
