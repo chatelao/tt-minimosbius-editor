@@ -59,6 +59,7 @@ export function routeSignalWires(
 
   const wires: RoutedWire[] = [];
   let trackSlot = 0;
+  let topTrackSlot = 0;
 
   for (const [netId, group] of byNet.entries()) {
     // Deduplicate co-located anchors (e.g. shared CMOS inverter drain node)
@@ -175,13 +176,28 @@ export function routeSignalWires(
         // Vertical same-column net
         const allYs = [src.y, ...sameXTargets.map((t) => t.y)];
         addSeg(src.x, Math.min(...allYs), src.x, Math.max(...allYs));
+      } else if (
+        rightTargets.length === 1 &&
+        sameXTargets.length === 0 &&
+        src.dir === 'right' &&
+        rightTargets[0]!.dir === 'right'
+      ) {
+        // Target port exits on the far (right) side of its module box — route cleanly below the box
+        // and turn up outside the pill instead of cutting through the middle of the module.
+        const t = rightTargets[0]!;
+        const PIN_CLEARANCE = 16;
+        const lx = src.x + PIN_CLEARANCE;
+        const rx = t.x + PIN_CLEARANCE;
+        const yTrack = baseTrackY + (trackSlot % 5) * 14;
+        trackSlot++;
+        addSeg(src.x, src.y, lx, src.y);
+        addSeg(lx, src.y, lx, yTrack);
+        addSeg(lx, yTrack, rx, yTrack);
+        addSeg(rx, yTrack, rx, t.y);
+        addSeg(rx, t.y, t.x, t.y);
       } else if (rightTargets.length === 1 && sameXTargets.length === 0 && Math.abs(src.y - rightTargets[0]!.y) < 2) {
         // Straight horizontal connection
         addSeg(src.x, src.y, rightTargets[0]!.x, rightTargets[0]!.y);
-      } else if (rightTargets.length === 1 && sameXTargets.length === 0 && rightTargets[0]!.dir === 'right' && src.dir === 'right') {
-        const t = rightTargets[0]!;
-        addSeg(src.x, src.y, t.x, src.y);
-        addSeg(t.x, src.y, t.x, t.y);
       } else {
         // Place the vertical trunk cleanly in the middle of the gap between src and the nearest right-side target
         const trunkX = Math.round((src.x + Math.min(...rightTargets.map((t) => t.x))) / 2);
@@ -216,13 +232,29 @@ export function routeSignalWires(
         }
       }
     } else {
-      // Non-adjacent columns: route via dedicated horizontal channel track below devices,
+      // Non-adjacent columns: route via dedicated horizontal channel track,
       // keeping a clean minimal lead-out clearance from every pin/dropdown before turning up or down.
       // Closeby vertical drops of the SAME net are unified into a single shared trunk.
       const PIN_CLEARANCE = 16;
       const CLUSTER_DIST = 36;
-      const yTrack = baseTrackY + (trackSlot % 5) * 14;
-      trackSlot++;
+      const hasTopPin = sorted.some((a) => a.dir === 'top');
+      const hasBottomPin = sorted.some((a) => a.dir === 'bottom');
+      const useTopTrack = hasTopPin && !hasBottomPin;
+
+      let yTrack: number;
+      if (useTopTrack) {
+        const horizYs = sorted.filter((a) => a.dir === 'left' || a.dir === 'right').map((a) => a.y);
+        const minTopY = Math.min(...sorted.filter((a) => a.dir === 'top').map((a) => a.y));
+        const minHorizY = horizYs.length > 0 ? Math.min(...horizYs) : Infinity;
+        yTrack =
+          minHorizY < minTopY - 20
+            ? Math.max(82, minHorizY - (topTrackSlot % 4) * 14)
+            : Math.max(82, minTopY - 36 - (topTrackSlot % 4) * 14);
+        topTrackSlot++;
+      } else {
+        yTrack = baseTrackY + (trackSlot % 5) * 14;
+        trackSlot++;
+      }
 
       const rawLeads = sorted.map((a) => {
         if (a.dir === 'right') return { a, lx: a.x + PIN_CLEARANCE };

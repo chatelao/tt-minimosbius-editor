@@ -193,6 +193,45 @@ describe('Double-Wire Prevention & Crossing Bridge Bumps', () => {
     expect(gapTrunk.x1).toBeGreaterThan(468);
     expect(gapTrunk.x1).toBeLessThan(506);
   });
+
+  it('routes top-exiting non-adjacent nets (3AB / ua[2]) over the top instead of through transistors', () => {
+    const cfg = createMini555Preset();
+    cfg.buses.center_bridges['3A_3B'].closed = true;
+    cfg.devices.standalone_mosfets.nmos_left.drain = ['3A'];
+    const net = extractNetlist(cfg);
+    const anchors: PinAnchor[] = [
+      { id: 'nmos_left.drain', node: 'nmos_left.drain', x: 360, y: 263, dir: 'top', bus: '3A', colIndex: 1 },
+      { id: 'pad.ua2', node: 'bus:3A', x: 760, y: 168, dir: 'left', bus: '3A', colIndex: 3 },
+    ];
+    const res = routeSignalWires(anchors, cfg, net);
+    const w3 = res.wires.find((w) => w.label === '3AB')!;
+    expect(w3).toBeDefined();
+    // Main horizontal track must be at the top (y=168), never below y=263
+    const longHoriz = w3.segments.find((s) => Math.abs(s.y1 - s.y2) < 0.5 && Math.abs(s.x2 - s.x1) > 100)!;
+    expect(longHoriz.y1).toBe(168);
+    expect(w3.segments.every((s) => Math.max(s.y1, s.y2) <= 263)).toBe(true);
+  });
+
+  it('routes adjacent right-to-right nets (ua[4] -> OTA right gate) cleanly below the module box', () => {
+    const cfg = createMini555Preset();
+    cfg.buses.center_bridges['2A_2B'].closed = false;
+    cfg.devices.ota_5t.right.gate = ['2B'];
+    const net = extractNetlist(cfg);
+    const anchors: PinAnchor[] = [
+      { id: 'pad.ua4', node: 'bus:2B', x: 196, y: 278, dir: 'right', bus: '2B', colIndex: 0 },
+      { id: 'ota_5t.right.gate', node: 'ota_5t.right.gate', x: 472, y: 252, dir: 'right', bus: '2B', colIndex: 1 },
+    ];
+    const res = routeSignalWires(anchors, cfg, net, 398);
+    const w2 = res.wires.find((w) => w.label === '2B')!;
+    expect(w2).toBeDefined();
+    // Main horizontal segment spanning the box width must travel below the OTA box (y=398), not through it
+    const longHoriz = w2.segments.find((s) => Math.abs(s.y1 - s.y2) < 0.5 && Math.abs(s.x2 - s.x1) > 200)!;
+    expect(longHoriz.y1).toBe(398);
+    // Must exit right with 16px lead-out on both ends (212 and 488)
+    const vertXs = w2.segments.filter((s) => Math.abs(s.x1 - s.x2) < 0.5).map((s) => s.x1);
+    expect(vertXs).toContain(212);
+    expect(vertXs).toContain(488);
+  });
 });
 
 

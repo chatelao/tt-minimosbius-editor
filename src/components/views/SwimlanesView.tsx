@@ -472,12 +472,19 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
     if (!netId) return fallbackY;
     const matched = anchors.filter((a) => netlist.nodeToNet[a.node] === netId);
     if (matched.length === 0) return fallbackY;
-    // Check if this net spans non-adjacent columns (routed via bottom channel track y >= 398).
-    // Placing bottom-track pads low in the breadboard avoids crossing adjacent horizontal wires.
+    // Check if this net spans non-adjacent columns (routed via top or bottom channel track).
+    // Placing top-track pads high and bottom-track pads low avoids crossing adjacent horizontal wires.
     const cols = [...matched.map((a) => a.colIndex), padColIdx];
-    const isBottomTrack = Math.max(...cols) - Math.min(...cols) > 1;
+    const isNonAdjacent = Math.max(...cols) - Math.min(...cols) > 1;
+    const isTopTrack =
+      isNonAdjacent &&
+      matched.some((a) => a.dir === 'top') &&
+      !matched.some((a) => a.dir === 'bottom');
+    const isBottomTrack = isNonAdjacent && !isTopTrack;
     let candidate: number;
-    if (isBottomTrack) {
+    if (isTopTrack) {
+      candidate = PAD_MIN_Y;
+    } else if (isBottomTrack) {
       candidate = PAD_MAX_Y;
     } else {
       const sum = matched.reduce((acc, a) => acc + a.y, 0);
@@ -488,7 +495,11 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
       .filter((a) => netlist.nodeToNet[a.node] && netlist.nodeToNet[a.node] !== netId)
       .map((a) => a.y);
     if (foreignYs.some((fy) => Math.abs(fy - candidate) < 10)) {
-      const deltas = isBottomTrack ? [-16, -28, -40, -56] : [-24, 24, -40, 40, -56, 56];
+      const deltas = isTopTrack
+        ? [16, 28, 40, 56]
+        : isBottomTrack
+          ? [-16, -28, -40, -56]
+          : [-24, 24, -40, 40, -56, 56];
       for (const delta of deltas) {
         const next = clampPadY(candidate + delta);
         if (!foreignYs.some((fy) => Math.abs(fy - next) < 10)) {
@@ -901,23 +912,28 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
         {/* 3. Stage Symbols & Vertical Rail Drops (drawn before wires so wires are never hidden behind white card fills) */}
         {showLeftInputBreadboard && (() => {
           const x0 = 12; // col 0
+          const minPadY = Math.min(...resolvedInputPads.map((p) => p.y));
+          const maxPadY = Math.max(...resolvedInputPads.map((p) => p.y));
+          const boxTop = Math.max(BREADBOARD_TOP, minPadY - 62);
+          const boxBot = Math.min(RAIL_BOT_Y - 14, maxPadY + 34);
+          const boxH = Math.max(96, boxBot - boxTop);
           return (
             <g>
               <rect
                 x={x0 + 30}
-                y={BREADBOARD_TOP}
+                y={boxTop}
                 width={154}
-                height={breadboardHeight}
+                height={boxH}
                 rx="8"
                 fill="#f8fafc"
                 stroke="#94a3b8"
                 stroke-width="1.3"
                 stroke-dasharray="4 3"
               />
-              <text x={x0 + 107} y={BREADBOARD_TOP + 20} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
+              <text x={x0 + 107} y={boxTop + 20} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
                 Off-Chip Breadboard
               </text>
-              <text x={x0 + 107} y={BREADBOARD_TOP + 33} text-anchor="middle" font-size="8.5" fill="#64748b">
+              <text x={x0 + 107} y={boxTop + 33} text-anchor="middle" font-size="8.5" fill="#64748b">
                 Inputs & Dual-Use
               </text>
               {resolvedInputPads.map((p) => {
@@ -1750,23 +1766,28 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
         {/* Rightmost Off-Chip Breadboard (Outputs) box for active ua[3..5] pads */}
         {showRightBreadboard && (() => {
           const x0 = 12 + rightColIdx * COL_W;
+          const minPadY = Math.min(...resolvedOutputPads.map((p) => p.y));
+          const maxPadY = Math.max(...resolvedOutputPads.map((p) => p.y));
+          const boxTop = Math.max(BREADBOARD_TOP, minPadY - 62);
+          const boxBot = Math.min(RAIL_BOT_Y - 14, maxPadY + 34);
+          const boxH = Math.max(96, boxBot - boxTop);
           return (
             <g>
               <rect
                 x={x0 + 48}
-                y={BREADBOARD_TOP}
+                y={boxTop}
                 width={154}
-                height={breadboardHeight}
+                height={boxH}
                 rx="8"
                 fill="#f8fafc"
                 stroke="#94a3b8"
                 stroke-width="1.3"
                 stroke-dasharray="4 3"
               />
-              <text x={x0 + 125} y={BREADBOARD_TOP + 20} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
+              <text x={x0 + 125} y={boxTop + 20} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
                 Off-Chip Breadboard
               </text>
-              <text x={x0 + 125} y={BREADBOARD_TOP + 33} text-anchor="middle" font-size="8.5" fill="#64748b">
+              <text x={x0 + 125} y={boxTop + 33} text-anchor="middle" font-size="8.5" fill="#64748b">
                 Outputs
               </text>
               {resolvedOutputPads.map((p) => {
