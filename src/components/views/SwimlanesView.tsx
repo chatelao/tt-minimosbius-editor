@@ -156,7 +156,7 @@ function InlineWidthBadge({
   );
 }
 
-export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
+export function SwimlanesView({ state }: SwimlanesViewProps) {
   const { config, netlist } = state;
   const fets = config.devices.standalone_mosfets;
   const ota = config.devices.ota_5t;
@@ -177,8 +177,8 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
   const PILL_H = 20;
   const measurePill = (currentBus: BusId | undefined) => {
     const displayLabel = currentBus ? netlist.busLabels[currentBus] : 'NC';
-    const selectW = Math.max(20, displayLabel.length * 6.5 + 8);
-    const pillW = Math.ceil(selectW + 22);
+    const selectW = Math.max(22, displayLabel.length * 6.5 + 8);
+    const pillW = Math.ceil(selectW + 14);
     return { displayLabel, selectW, pillW };
   };
 
@@ -191,7 +191,23 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
     );
   }
 
-  const svgW = Math.max(940, orderedIds.length * COL_W + 24);
+  // Determine which output pads (ua[3..5]) are actively connected to at least one device terminal
+  const outputPadDefs: ReadonlyArray<{ ua: AnalogUaPin; bus: BusId; y: number }> = [
+    { ua: 'ua[3]', bus: '5A', y: 174 },
+    { ua: 'ua[4]', bus: '2B', y: 252 },
+    { ua: 'ua[5]', bus: '4B', y: 330 },
+  ];
+  const activeOutputPads = outputPadDefs.filter((p) => {
+    const netId = netlist.nodeToNet[`bus:${p.bus}`];
+    if (!netId) return false;
+    const info = netlist.nets[netId];
+    return Boolean(info && info.terminals.length > 0);
+  });
+  const showRightBreadboard = activeOutputPads.length > 0;
+  const rightColIdx = orderedIds.length;
+  const totalCols = orderedIds.length + (showRightBreadboard ? 1 : 0);
+
+  const svgW = Math.max(940, totalCols * COL_W + 24);
   const anchors: PinAnchor[] = [];
 
   // Map each stage id to its column index so we can auto-flip transistors toward their signal partner
@@ -238,24 +254,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
     const cx = x0 + COL_W / 2;
 
     if (id === 'offchip_rc') {
-      anchors.push({
-        id: 'pad.ua1',
-        node: 'bus:1A',
-        x: x0 + 160,
-        y: 252,
-        dir: 'right',
-        bus: '1A',
-        colIndex: colIdx,
-      });
-      anchors.push({
-        id: 'pad.ua2',
-        node: 'bus:3A',
-        x: x0 + 160,
-        y: 396,
-        dir: 'right',
-        bus: '3A',
-        colIndex: colIdx,
-      });
+      // Pad anchors (ua[1], ua[2]) are registered after device anchors so they can align horizontally
     } else if (id === 'ota_5t') {
       const boxLeft = x0 + 14;
       const boxRight = x0 + COL_W - 14;
@@ -414,6 +413,89 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
     }
   });
 
+  // Helper to align a breadboard pad vertically with its nearest connected device anchor
+  const BREADBOARD_TOP = 108;
+  const BREADBOARD_BOT = 412; // Leaves 20px above VGND (432) and encloses pad square + 2-line label + margin
+  const PAD_MIN_Y = 168;
+  const PAD_MAX_Y = 372;
+  const PAD_MIN_GAP = 54;
+  const clampPadY = (y: number, min = PAD_MIN_Y, max = PAD_MAX_Y) =>
+    Math.max(min, Math.min(max, Math.round(y)));
+
+  const suggestPadY = (bus: BusId, fallbackY: number): number => {
+    const netId = netlist.nodeToNet[`bus:${bus}`];
+    if (!netId) return fallbackY;
+    const matched = anchors.filter((a) => netlist.nodeToNet[a.node] === netId);
+    if (matched.length === 0) return fallbackY;
+    // Prefer the closest horizontally adjacent anchor's Y so the wire runs straight horizontal
+    const sum = matched.reduce((acc, a) => acc + a.y, 0);
+    return clampPadY(sum / matched.length);
+  };
+
+  // Resolve input pad Y positions (leftmost Off-Chip Breadboard)
+  let ua1Y = 252;
+  let ua2Y = 356;
+  const offchipRcColIdx = orderedIds.indexOf('offchip_rc');
+  if (offchipRcColIdx >= 0) {
+    const x0 = 12 + offchipRcColIdx * COL_W;
+    // Keep V_C / ua[1] between R_ext (156..200) and C_ext (316..324) so the RC leg stays clean
+    ua1Y = clampPadY(suggestPadY('1A', 252), 210, 300);
+    ua2Y = clampPadY(suggestPadY('3A', 356), PAD_MIN_Y, PAD_MAX_Y);
+    if (Math.abs(ua2Y - ua1Y) < PAD_MIN_GAP) {
+      ua2Y = ua1Y + PAD_MIN_GAP <= PAD_MAX_Y ? ua1Y + PAD_MIN_GAP : ua1Y - PAD_MIN_GAP;
+    }
+    anchors.push({
+      id: 'pad.ua1',
+      node: 'bus:1A',
+      x: x0 + 160,
+      y: ua1Y,
+      dir: 'right',
+      bus: '1A',
+      colIndex: offchipRcColIdx,
+    });
+    anchors.push({
+      id: 'pad.ua2',
+      node: 'bus:3A',
+      x: x0 + 160,
+      y: ua2Y,
+      dir: 'right',
+      bus: '3A',
+      colIndex: offchipRcColIdx,
+    });
+  }
+
+  // Resolve output pad Y positions (rightmost Off-Chip Breadboard) and enforce minimum vertical separation
+  const resolvedOutputPads: Array<{ ua: AnalogUaPin; bus: BusId; y: number }> = [];
+  if (showRightBreadboard) {
+    const x0 = 12 + rightColIdx * COL_W;
+    const raw = activeOutputPads
+      .map((p) => ({ ...p, y: suggestPadY(p.bus, p.y) }))
+      .sort((a, b) => a.y - b.y);
+    for (let i = 0; i < raw.length; i++) {
+      let y = raw[i]!.y;
+      if (i > 0 && y - raw[i - 1]!.y < PAD_MIN_GAP) {
+        y = Math.min(PAD_MAX_Y, raw[i - 1]!.y + PAD_MIN_GAP);
+      }
+      raw[i]!.y = y;
+      resolvedOutputPads.push(raw[i]!);
+    }
+    for (const p of resolvedOutputPads) {
+      anchors.push({
+        id: `pad.${p.ua.replace(/[\[\]]/g, '')}`,
+        node: `bus:${p.bus}`,
+        x: x0 + 48,
+        y: p.y,
+        dir: 'left',
+        bus: p.bus,
+        colIndex: rightColIdx,
+      });
+    }
+  }
+
+  const leftBoxBottom = Math.max(BREADBOARD_BOT, ua1Y + 40, ua2Y + 40);
+  const rightBoxBottom = resolvedOutputPads.reduce((acc, p) => Math.max(acc, p.y + 40), BREADBOARD_BOT);
+  const breadboardHeight = Math.max(leftBoxBottom, rightBoxBottom) - BREADBOARD_TOP;
+
   const routed = routeSignalWires(anchors, config, netlist, 398);
 
   /**
@@ -446,7 +528,6 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
     };
     const bg = opts.currentBus ? (aaPillColors[row] ?? '#0369a1') : '#475569';
     const lockKey = `${opts.deviceId}.${opts.terminal}`;
-    const locked = Boolean(config.studio_ui.pin_locks[lockKey]);
 
     const foX =
       opts.edge === 'left'
@@ -479,10 +560,10 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
           style={{
             display: 'inline-flex',
             alignItems: 'center',
-            gap: '1px',
+            justifyContent: 'center',
             background: bg,
             borderRadius: '999px',
-            padding: '0 2px 0 4px',
+            padding: '0 6px 0 5px',
             height: `${PILL_H}px`,
             width: `${pillW}px`,
             boxShadow: '0 1px 2px rgba(15, 23, 42, 0.24)',
@@ -538,40 +619,10 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
           </select>
           <span
             aria-hidden="true"
-            style={{ color: 'rgba(255,255,255,0.85)', fontSize: '8px', pointerEvents: 'none', marginLeft: '-4px', marginRight: '1px' }}
+            style={{ color: 'rgba(255,255,255,0.85)', fontSize: '8px', pointerEvents: 'none', marginLeft: '-3px' }}
           >
             ▾
           </span>
-          <button
-            type="button"
-            aria-label={`Inspect ${lockKey}`}
-            title={`Open Bus Inspector & Auto-Route (${lockKey})`}
-            onClick={(e) => {
-              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-              onOpenPopover({
-                deviceId: opts.deviceId,
-                terminal: opts.terminal,
-                terminalNode: opts.terminalNode,
-                currentBus: opts.currentBus ?? null,
-                anchorRect: rect,
-              });
-            }}
-            style={{
-              border: 'none',
-              background: 'rgba(255,255,255,0.22)',
-              color: '#fff',
-              borderRadius: '999px',
-              width: '13px',
-              height: '13px',
-              fontSize: '8px',
-              lineHeight: '13px',
-              padding: 0,
-              cursor: 'pointer',
-              flexShrink: 0,
-            }}
-          >
-            {locked ? '🔒' : '⚙'}
-          </button>
         </div>
       </foreignObject>
     );
@@ -592,7 +643,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
           Schematic Editor — Current-Flow Swimlanes Mode
         </strong>
         <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-          Dot-PMOS (○—|) · No-Dot-NMOS (—|) · ⚙ for Bridge & Auto-Route
+          Dot-PMOS (○—|) · No-Dot-NMOS (—|)
         </span>
       </div>
 
@@ -665,25 +716,58 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
           VGND (0.0V)
         </text>
 
+        {/* Rightmost Off-Chip Output Breadboard column header */}
+        {showRightBreadboard && (() => {
+          const x0 = 12 + rightColIdx * COL_W;
+          return (
+            <g data-stage-id="offchip_out">
+              <rect
+                x={x0 + 3}
+                y={8}
+                width={COL_W - 6}
+                height={SVG_H - 16}
+                rx="8"
+                fill="none"
+                stroke="#e2e8f0"
+                stroke-width="1.2"
+                stroke-dasharray="4 4"
+              />
+              <text
+                x={x0 + COL_W / 2}
+                y={26}
+                text-anchor="middle"
+                font-size="11"
+                font-weight="700"
+                fill="#334155"
+              >
+                {rightColIdx + 1}. Off-Chip Outputs
+              </text>
+            </g>
+          );
+        })()}
+
         {/* External feedback loop line under VGND (PDF Fig. 3) */}
-        {hasOffchip && orderedIds.includes('discharge_nmos') && (
-          <g>
-            <path
-              d={`M ${12 + orderedIds.indexOf('discharge_nmos') * COL_W + COL_W - 26} 234 L ${
-                12 + orderedIds.indexOf('discharge_nmos') * COL_W + COL_W - 10
-              } 234 L ${12 + orderedIds.indexOf('discharge_nmos') * COL_W + COL_W - 10} 464 L ${
-                12 + orderedIds.indexOf('offchip_rc') * COL_W + 78
-              } 464 L ${12 + orderedIds.indexOf('offchip_rc') * COL_W + 78} 438`}
-              fill="none"
-              stroke="#94a3b8"
-              stroke-width="1.4"
-              stroke-dasharray="4 3"
-            />
-            <text x={svgW * 0.3} y={461} font-size="9" font-family="monospace" fill="#64748b">
-              External feedback loop to V_C (ua[5]/{pcb('ua[5]')} → ua[1]/{pcb('ua[1]')})
-            </text>
-          </g>
-        )}
+        {hasOffchip && resolvedOutputPads.some((p) => p.ua === 'ua[5]') && (() => {
+          const ua5 = resolvedOutputPads.find((p) => p.ua === 'ua[5]')!;
+          const outPadRightX = 12 + rightColIdx * COL_W + 64;
+          const outEdgeX = 12 + rightColIdx * COL_W + COL_W - 14;
+          return (
+            <g>
+              <path
+                d={`M ${outPadRightX} ${ua5.y} L ${outEdgeX} ${ua5.y} L ${outEdgeX} 464 L ${
+                  12 + orderedIds.indexOf('offchip_rc') * COL_W + 78
+                } 464 L ${12 + orderedIds.indexOf('offchip_rc') * COL_W + 78} 438`}
+                fill="none"
+                stroke="#94a3b8"
+                stroke-width="1.4"
+                stroke-dasharray="4 3"
+              />
+              <text x={svgW * 0.3} y={461} font-size="9" font-family="monospace" fill="#64748b">
+                External feedback loop to V_C (ua[5]/{pcb('ua[5]')} → ua[1]/{pcb('ua[1]')})
+              </text>
+            </g>
+          );
+        })()}
 
         {/* 3. Stage Symbols & Vertical Rail Drops (drawn before wires so wires are never hidden behind white card fills) */}
         {orderedIds.map((id, idx) => {
@@ -695,20 +779,21 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
               <g key={id}>
                 <rect
                   x={x0 + 18}
-                  y={108}
+                  y={BREADBOARD_TOP}
                   width={136}
-                  height={284}
+                  height={breadboardHeight}
                   rx="8"
                   fill="#f8fafc"
                   stroke="#94a3b8"
                   stroke-width="1.3"
                   stroke-dasharray="4 3"
                 />
-                <text x={x0 + 86} y={128} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
+                {/* R_ext from VAPWR down to V_C (drawn before title mask) */}
+                <line x1={x0 + 78} y1={RAIL_TOP_Y} x2={x0 + 78} y2={156} stroke="#dc2626" stroke-width="2" />
+                <rect x={x0 + 28} y={BREADBOARD_TOP + 8} width="116" height="17" rx="4" fill="#f8fafc" />
+                <text x={x0 + 86} y={BREADBOARD_TOP + 20} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
                   Off-Chip Breadboard
                 </text>
-                {/* R_ext from VAPWR down to V_C */}
-                <line x1={x0 + 78} y1={RAIL_TOP_Y} x2={x0 + 78} y2={156} stroke="#dc2626" stroke-width="2" />
                 <polyline
                   points={`${x0 + 78},156 ${x0 + 72},162 ${x0 + 84},170 ${x0 + 72},178 ${x0 + 84},186 ${x0 + 72},194 ${x0 + 78},200`}
                   fill="none"
@@ -723,19 +808,19 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                 </text>
                 <line x1={x0 + 78} y1={200} x2={x0 + 78} y2={316} stroke="#334155" stroke-width="1.8" />
                 {/* V_C node dot + ua[1] pad */}
-                <circle cx={x0 + 78} cy={252} r="3.5" fill="#0284c7" />
-                <text x={x0 + 36} y={248} font-size="10" font-weight="700" fill="#0f172a">
+                <circle cx={x0 + 78} cy={ua1Y} r="3.5" fill="#0284c7" />
+                <text x={x0 + 36} y={ua1Y - 4} font-size="10" font-weight="700" fill="#0f172a">
                   V_C
                 </text>
-                <text x={x0 + 26} y={260} font-size="8" fill="#64748b">
+                <text x={x0 + 26} y={ua1Y + 8} font-size="8" fill="#64748b">
                   RC Timing
                 </text>
-                <line x1={x0 + 78} y1={252} x2={x0 + 160} y2={252} stroke="#0284c7" stroke-width="2" />
-                <rect x={x0 + 144} y={244} width="16" height="16" rx="2" fill="#fff" stroke="#334155" stroke-width="1.5" />
-                <text x={x0 + 152} y={272} text-anchor="middle" font-size="8.5" font-family="monospace" font-weight="700" fill="#334155">
+                <line x1={x0 + 78} y1={ua1Y} x2={x0 + 160} y2={ua1Y} stroke="#0284c7" stroke-width="2" />
+                <rect x={x0 + 144} y={ua1Y - 8} width="16" height="16" rx="2" fill="#fff" stroke="#334155" stroke-width="1.5" />
+                <text x={x0 + 152} y={ua1Y + 19} text-anchor="middle" font-size="8.5" font-family="monospace" font-weight="700" fill="#334155">
                   ua[1]
                 </text>
-                <text x={x0 + 152} y={282} text-anchor="middle" font-size="8" font-family="monospace" fill="#64748b">
+                <text x={x0 + 152} y={ua1Y + 29} text-anchor="middle" font-size="8" font-family="monospace" fill="#64748b">
                   Pin {pcb('ua[1]')}
                 </text>
 
@@ -751,14 +836,13 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                 <line x1={x0 + 78} y1={324} x2={x0 + 78} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
 
                 {/* ua[2] threshold pad */}
-                <rect x={x0 + 144} y={388} width="16" height="16" rx="2" fill="#fff" stroke="#334155" stroke-width="1.5" />
-                <text x={x0 + 152} y={415} text-anchor="middle" font-size="8.5" font-family="monospace" font-weight="700" fill="#334155">
+                <rect x={x0 + 144} y={ua2Y - 8} width="16" height="16" rx="2" fill="#fff" stroke="#334155" stroke-width="1.5" />
+                <text x={x0 + 152} y={ua2Y + 19} text-anchor="middle" font-size="8.5" font-family="monospace" font-weight="700" fill="#334155">
                   ua[2]
                 </text>
-                <text x={x0 + 152} y={425} text-anchor="middle" font-size="8" font-family="monospace" fill="#64748b">
+                <text x={x0 + 152} y={ua2Y + 29} text-anchor="middle" font-size="8" font-family="monospace" fill="#64748b">
                   Pin {pcb('ua[2]')}
                 </text>
-                <line x1={x0 + 160} y1={396} x2={x0 + 160} y2={396} stroke="#7c3aed" stroke-width="2" />
               </g>
             );
           }
@@ -1210,7 +1294,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                 {isPmos ? (
                   <line x1={sdX} y1={cy + 26} x2={sdX} y2={boxBot} stroke="#334155" stroke-width="1.8" />
                 ) : (
-                  <line x1={sdX} y1={boxTop} x2={sdX} y2={cy - 26} stroke={id === 'discharge_nmos' ? '#ea580c' : '#334155'} stroke-width="2" />
+                  <line x1={sdX} y1={boxTop} x2={sdX} y2={cy - 26} stroke="#334155" stroke-width="2" />
                 )}
 
                 <InlineWidthBadge
@@ -1221,49 +1305,6 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                   label={fetId}
                   onChange={(m) => studioStore.setDeviceMult(fetId, m)}
                 />
-
-                {/* Output wire to ua[5] pad for discharge_nmos */}
-                {id === 'discharge_nmos' && (
-                  <g>
-                    <path
-                      d={`M ${sdX} ${boxTop - PILL_H * 0.25} L ${sdX} 234 L ${x0 + COL_W - 42} 234`}
-                      fill="none"
-                      stroke="#ea580c"
-                      stroke-width="2.2"
-                    />
-                    <rect
-                      x={x0 + COL_W - 42}
-                      y={226}
-                      width="16"
-                      height="16"
-                      rx="2"
-                      fill="#fff"
-                      stroke="#334155"
-                      stroke-width="1.5"
-                    />
-                    <text
-                      x={x0 + COL_W - 34}
-                      y={213}
-                      text-anchor="middle"
-                      font-size="8.5"
-                      font-family="monospace"
-                      font-weight="700"
-                      fill="#334155"
-                    >
-                      ua[5]
-                    </text>
-                    <text
-                      x={x0 + COL_W - 34}
-                      y={222}
-                      text-anchor="middle"
-                      font-size="7.5"
-                      font-family="monospace"
-                      fill="#64748b"
-                    >
-                      Pin {pcb('ua[5]')}
-                    </text>
-                  </g>
-                )}
 
                 {(() => {
                   pillNodes.push(
@@ -1512,6 +1553,69 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
 
           return null;
         })}
+
+        {/* Rightmost Off-Chip Breadboard (Outputs) box for active ua[3..5] pads */}
+        {showRightBreadboard && (() => {
+          const x0 = 12 + rightColIdx * COL_W;
+          return (
+            <g>
+              <rect
+                x={x0 + 48}
+                y={BREADBOARD_TOP}
+                width={154}
+                height={breadboardHeight}
+                rx="8"
+                fill="#f8fafc"
+                stroke="#94a3b8"
+                stroke-width="1.3"
+                stroke-dasharray="4 3"
+              />
+              <text x={x0 + 125} y={BREADBOARD_TOP + 20} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
+                Off-Chip Breadboard
+              </text>
+              <text x={x0 + 125} y={BREADBOARD_TOP + 33} text-anchor="middle" font-size="8.5" fill="#64748b">
+                Outputs (ua[3..5])
+              </text>
+              {resolvedOutputPads.map((p) => {
+                const row = getRowFromBus(p.bus);
+                const padColor = getBusLineHex(row, p.bus.endsWith('A') ? 'A' : 'B', false);
+                return (
+                  <g key={p.ua}>
+                    <rect
+                      x={x0 + 48}
+                      y={p.y - 8}
+                      width="16"
+                      height="16"
+                      rx="2"
+                      fill="#ffffff"
+                      stroke={padColor}
+                      stroke-width="1.8"
+                    />
+                    <text
+                      x={x0 + 72}
+                      y={p.y - 2}
+                      font-size="9"
+                      font-family="monospace"
+                      font-weight="700"
+                      fill="#0f172a"
+                    >
+                      {p.ua} · Pin {pcb(p.ua)}
+                    </text>
+                    <text
+                      x={x0 + 72}
+                      y={p.y + 9}
+                      font-size="8"
+                      font-family="monospace"
+                      fill="#64748b"
+                    >
+                      Bus {netlist.busLabels[p.bus]}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          );
+        })()}
 
         {/* 4. Dynamic Autorouted Orthogonal Signal Wires (rendered ABOVE boxes so lines are never interrupted;
                crossings render as smooth semicircular hop/bump arcs in wire.pathD) */}

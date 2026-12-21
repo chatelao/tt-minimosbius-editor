@@ -497,6 +497,22 @@ export class StudioStore {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
+
+  loadHexPreset(hexText: string): { ok: boolean; error?: string } {
+    try {
+      const prev = this.config;
+      const base = createBlankConfig();
+      base.hardware_interface.pdk_target = prev.hardware_interface.pdk_target;
+      base.hardware_interface.analog_supply_v = prev.hardware_interface.analog_supply_v;
+      base.hardware_interface.analog_pins = { ...prev.hardware_interface.analog_pins };
+      base.studio_ui.active_view = prev.studio_ui.active_view;
+      const parsed = parseHexToConfig(hexText, base);
+      this.commit(() => parsed);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
 }
 
 export const studioStore = new StudioStore();

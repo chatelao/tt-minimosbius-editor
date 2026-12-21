@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { evaluateOrder, getActiveStageBlocks, solveMinimalTensionOrder } from '../core/auto-order';
 import { encodeConfigToHex } from '../core/bitstream';
 import { studioStore, type PresetName } from '../core/store';
+import { BITSTREAM_EXAMPLES, BITSTREAM_EXAMPLE_GROUPS } from '../hardware/bitstream-examples';
 import { TWO_TRANSISTOR_PRESETS } from '../hardware/presets';
 import { InventorySidebar } from './InventorySidebar';
 import { PrintSheet } from './PrintSheet';
@@ -299,21 +300,41 @@ export function AppShell() {
             class="btn"
             value=""
             onChange={(e) => {
-              const v = (e.currentTarget as HTMLSelectElement).value as PresetName;
-              if (v) {
-                studioStore.loadPreset(v);
+              const v = (e.currentTarget as HTMLSelectElement).value;
+              if (v.startsWith('hex:')) {
+                const exId = v.slice('hex:'.length);
+                const ex = BITSTREAM_EXAMPLES.find((b) => b.id === exId);
+                if (ex) {
+                  const res = studioStore.loadHexPreset(ex.hex);
+                  if (res.ok) {
+                    announce(`Loaded lab: ${ex.label}`);
+                  } else {
+                    announce(`Failed to load lab: ${res.error ?? 'invalid bitstream'}`);
+                  }
+                }
+              } else if (v) {
+                studioStore.loadPreset(v as PresetName);
                 announce(`Loaded template: ${v}`);
               }
               (e.currentTarget as HTMLSelectElement).value = '';
             }}
           >
             <option value="">Templates ▾</option>
-            <optgroup label="Core Templates">
+            <optgroup label="Core & Utility">
               <option value="mini555">Mini-555 Oscillator (DRC OK)</option>
               <option value="mini555_warning">Mini-555 (DRC Warning Demo)</option>
               <option value="cmos_inverter">CMOS Inverter 1×/1× (Fig. 1)</option>
               <option value="blank">Blank Matrix</option>
             </optgroup>
+            {BITSTREAM_EXAMPLE_GROUPS.map((group) => (
+              <optgroup key={group} label={group}>
+                {BITSTREAM_EXAMPLES.filter((ex) => ex.group === group).map((ex) => (
+                  <option key={ex.id} value={`hex:${ex.id}`} title={ex.summary}>
+                    {ex.label}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
             <optgroup label="Two-Transistor Circuits (Top 15)">
               {TWO_TRANSISTOR_PRESETS.map((p) => (
                 <option key={p.id} value={p.id}>
