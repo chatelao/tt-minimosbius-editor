@@ -216,19 +216,30 @@ export function routeSignalWires(
         }
       }
     } else {
-      // Non-adjacent columns: route via dedicated horizontal channel track below devices
+      // Non-adjacent columns: route via dedicated horizontal channel track below devices,
+      // keeping a clean minimal lead-out clearance from every pin/dropdown before turning up or down.
+      const PIN_CLEARANCE = 16;
       const yTrack = baseTrackY + (trackSlot % 5) * 11;
       trackSlot++;
 
-      const xs = sorted.map((a) => a.x);
+      const leadPoints = sorted.map((a) => {
+        if (a.dir === 'right') return { a, lx: a.x + PIN_CLEARANCE };
+        if (a.dir === 'left') return { a, lx: a.x - PIN_CLEARANCE };
+        return { a, lx: a.x };
+      });
+
+      const xs = leadPoints.map((lp) => lp.lx);
       const minX = Math.min(...xs);
       const maxX = Math.max(...xs);
       addSeg(minX, yTrack, maxX, yTrack);
 
-      for (const a of sorted) {
-        addSeg(a.x, a.y, a.x, yTrack);
-        if (a.x > minX + 1 && a.x < maxX - 1) {
-          junctions.push({ x: a.x, y: yTrack });
+      for (const { a, lx } of leadPoints) {
+        if (Math.abs(lx - a.x) > 0.5) {
+          addSeg(a.x, a.y, lx, a.y);
+        }
+        addSeg(lx, a.y, lx, yTrack);
+        if (lx > minX + 1 && lx < maxX - 1) {
+          junctions.push({ x: lx, y: yTrack });
         }
       }
     }

@@ -127,6 +127,27 @@ describe('Double-Wire Prevention & Crossing Bridge Bumps', () => {
     expect(horiz[0]!.x1).toBe(360);
     expect(horiz[0]!.x2).toBe(580);
   });
+
+  it('keeps 16px lead-out clearance from horizontal pins before turning to track on non-adjacent nets', () => {
+    const cfg = createMini555Preset();
+    cfg.buses.center_bridges['1A_1B'].closed = true;
+    cfg.devices.standalone_mosfets.pmos_left.gate = ['1A'];
+    cfg.devices.standalone_mosfets.pmos_right.gate = ['1B'];
+    const net = extractNetlist(cfg);
+    const anchors: PinAnchor[] = [
+      { id: 'pad.ua1', node: 'bus:1A', x: 172, y: 252, dir: 'right', bus: '1A', colIndex: 0 },
+      { id: 'pmos_left.gate', node: 'pmos_left.gate', x: 440, y: 174, dir: 'right', bus: '1A', colIndex: 1 },
+      { id: 'pmos_right.gate', node: 'pmos_right.gate', x: 520, y: 174, dir: 'left', bus: '1B', colIndex: 2 },
+    ];
+    const res = routeSignalWires(anchors, cfg, net);
+    const w1ab = res.wires.find((w) => w.label === '1AB')!;
+    expect(w1ab).toBeDefined();
+    // Vertical drops must occur at lx = x + 16 (right) and lx = x - 16 (left), never touching the pin/pill edge
+    const vertXs = w1ab.segments.filter((s) => Math.abs(s.x1 - s.x2) < 0.5).map((s) => s.x1);
+    expect(vertXs).toContain(188); // 172 + 16
+    expect(vertXs).toContain(456); // 440 + 16
+    expect(vertXs).toContain(504); // 520 - 16
+  });
 });
 
 
