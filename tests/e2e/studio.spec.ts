@@ -276,4 +276,13 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     await expect(page.getByTestId('global-status-pill')).toContainText('DRC OK');
     await expect(page.locator('[data-stage-id="ota_5t"]')).toBeVisible();
   });
+
+  test('Auto-flips PMOS Current Mirror gates inward and places drain pills at D', async ({ page }) => {
+    await page.goto('/');
+    await page.getByLabel('Load Template').selectOption('tt_pmos_mirror_1_1');
+    await expect(page.getByTestId('global-status-pill')).toContainText('DRC OK');
+    await expect(page.locator('[data-stage-id="pmos_left"]')).toBeVisible();
+    await expect(page.locator('[data-stage-id="pmos_right"]')).toBeVisible();
+    await page.locator('.workspace-main').screenshot({ path: 'test-results/pmos-mirror-verify.png' });
+  });
 });

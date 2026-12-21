@@ -182,6 +182,37 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
   const svgW = Math.max(940, orderedIds.length * COL_W + 24);
   const anchors: PinAnchor[] = [];
 
+  // Map each stage id to its column index so we can auto-flip transistors toward their signal partner
+  const stageColMap = new Map<string, number>();
+  orderedIds.forEach((sid, idx) => stageColMap.set(sid, idx));
+
+  const fetIdToStageId = (fetId: string): string => {
+    if (fetId === 'nmos_right' && stageColMap.has('discharge_nmos')) return 'discharge_nmos';
+    if ((fetId === 'pmos_left' || fetId === 'nmos_left') && stageColMap.has('cmos_inverter')) return 'cmos_inverter';
+    return fetId;
+  };
+
+  // Determine optimal facing ('left' | 'right') for standalone FETs so gates face their connected net partner
+  const standaloneFacing = new Map<string, 'left' | 'right'>();
+  const resolveFetFacing = (fetId: string, colIdx: number): 'left' | 'right' => {
+    const netId = netlist.nodeToNet[`${fetId}.gate`];
+    const net = netId ? netlist.nets[netId] : undefined;
+    if (!net) return 'left';
+    let hasLeft = false;
+    let hasRight = false;
+    for (const term of net.terminals) {
+      const otherDev = term.split('.')[0]!;
+      if (otherDev === fetId) continue;
+      const otherStage = fetIdToStageId(otherDev);
+      const otherCol = stageColMap.get(otherStage);
+      if (otherCol === undefined || otherCol === colIdx) continue;
+      if (otherCol < colIdx) hasLeft = true;
+      if (otherCol > colIdx) hasRight = true;
+    }
+    if (hasRight && !hasLeft) return 'right';
+    return 'left';
+  };
+
   // Register pin anchors for every stage column so routeSignalWires connects shared nets dynamically
   orderedIds.forEach((id, colIdx) => {
     const x0 = 12 + colIdx * COL_W;
@@ -267,7 +298,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
       anchors.push({
         id: 'pmos_left.drain',
         node: 'pmos_left.drain',
-        x: cx + 10,
+        x: cx + 12,
         y: 250,
         dir: 'right',
         bus: fets.pmos_left.drain[0] ?? null,
@@ -276,7 +307,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
       anchors.push({
         id: 'nmos_left.drain',
         node: 'nmos_left.drain',
-        x: cx + 10,
+        x: cx + 12,
         y: 250,
         dir: 'right',
         bus: fets.nmos_left.drain[0] ?? null,
@@ -285,22 +316,27 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
     } else if (id === 'discharge_nmos' || id === 'nmos_right' || id === 'pmos_right' || id === 'pmos_left' || id === 'nmos_left') {
       const fetId = id === 'discharge_nmos' ? 'nmos_right' : id;
       const fet = fets[fetId as keyof typeof fets];
-      const cy = fet.type === 'pmos_programmable' ? 174 : 326;
+      const isPmos = fet.type === 'pmos_programmable';
+      const cy = isPmos ? 174 : 326;
+      const facing = id === 'discharge_nmos' ? 'left' : resolveFetFacing(fetId, colIdx);
+      standaloneFacing.set(id, facing);
+      const sdDir: 'left' | 'right' = facing === 'right' ? 'left' : 'right';
+      const sdX = facing === 'right' ? cx - 8 : cx + 8;
       anchors.push({
         id: `${fetId}.gate`,
         node: `${fetId}.gate`,
-        x: cx - 44,
+        x: facing === 'right' ? cx + 44 : cx - 44,
         y: cy,
-        dir: 'left',
+        dir: facing,
         bus: fet.gate[0] ?? null,
         colIndex: colIdx,
       });
       anchors.push({
         id: `${fetId}.drain`,
         node: `${fetId}.drain`,
-        x: cx + 10,
-        y: cy - 36,
-        dir: 'right',
+        x: sdX,
+        y: id === 'discharge_nmos' ? 252 : isPmos ? cy + 36 : cy - 36,
+        dir: sdDir,
         bus: fet.drain[0] ?? null,
         colIndex: colIdx,
       });
@@ -1008,6 +1044,15 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
             const fet = fets[fetId as keyof typeof fets];
             const isPmos = fet.type === 'pmos_programmable';
             const cy = isPmos ? 174 : 326;
+            const facing = standaloneFacing.get(id) ?? 'left';
+            const sdX = facing === 'right' ? cx - 8 : cx + 8;
+            const titleText = id === 'discharge_nmos' ? 'NMOS Discharge [M_DISCH]' : fetId;
+            const titleMaskW = id === 'discharge_nmos' ? 148 : 82;
+            const gatePillX = facing === 'right' ? cx + 32 : cx - 32;
+            const drainPillX = id === 'discharge_nmos' ? cx + 18 : facing === 'right' ? cx - 18 : cx + 18;
+            const drainPillY = id === 'discharge_nmos' ? 252 : isPmos ? cy + 38 : cy - 34;
+            const drainAlign: 'left' | 'right' = facing === 'right' ? 'left' : 'right';
+            const widthBadgeX = facing === 'right' ? cx - 88 : cx + 22;
 
             return (
               <g key={id}>
@@ -1035,18 +1080,28 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
 
                 <rect
                   x={x0 + 26}
-                  y={cy - 54}
+                  y={cy - 56}
                   width={COL_W - 52}
-                  height={112}
+                  height={118}
                   rx="8"
                   fill="#fff"
                   stroke="#e2e8f0"
                   stroke-width="1.2"
                 />
-                <text x={cx} y={cy - 36} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
-                  {id === 'discharge_nmos' ? 'NMOS Discharge [M_DISCH]' : fetId}
+
+                {isPmos && fet.vdd_tie?.closed && (
+                  <line x1={sdX} y1={RAIL_TOP_Y} x2={sdX} y2={cy - 26} stroke="#dc2626" stroke-width="2" />
+                )}
+                {!isPmos && fet.gnd_tie?.closed && (
+                  <line x1={sdX} y1={cy + 26} x2={sdX} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
+                )}
+
+                {/* White mask keeps supply rail lines from running through the card title */}
+                <rect x={cx - titleMaskW / 2} y={cy - 49} width={titleMaskW} height={16} rx="3" fill="#ffffff" />
+                <text x={cx} y={cy - 37} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
+                  {titleText}
                 </text>
-                <foreignObject x={x0 + COL_W - 48} y={cy - 51} width="20" height="20">
+                <foreignObject x={x0 + COL_W - 48} y={cy - 53} width="20" height="20">
                   <button
                     type="button"
                     aria-label={`Remove ${fetId} from schematic`}
@@ -1070,16 +1125,10 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                   </button>
                 </foreignObject>
 
-                {isPmos && fet.vdd_tie?.closed && (
-                  <line x1={cx + 8} y1={RAIL_TOP_Y} x2={cx + 8} y2={cy - 26} stroke="#dc2626" stroke-width="2" />
-                )}
-                <InlineMosfet cx={cx} cy={cy} polarity={isPmos ? 'pmos' : 'nmos'} />
-                {!isPmos && fet.gnd_tie?.closed && (
-                  <line x1={cx + 8} y1={cy + 26} x2={cx + 8} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
-                )}
+                <InlineMosfet cx={cx} cy={cy} polarity={isPmos ? 'pmos' : 'nmos'} facing={facing} />
 
                 <InlineWidthBadge
-                  x={cx + 28}
+                  x={widthBadgeX}
                   y={cy}
                   mult={fet.mult}
                   legalMults={[1, 2, 3, 4]}
@@ -1091,7 +1140,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                 {id === 'discharge_nmos' && (
                   <g>
                     <path
-                      d={`M ${cx + 8} ${cy - 26} L ${cx + 8} 252 L ${x0 + COL_W - 42} 252`}
+                      d={`M ${sdX} ${cy - 26} L ${sdX} 252 L ${x0 + COL_W - 42} 252`}
                       fill="none"
                       stroke="#ea580c"
                       stroke-width="2.2"
@@ -1120,24 +1169,24 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                 )}
 
                 {renderWirePillDropdown({
-                  x: cx - 32,
+                  x: gatePillX,
                   y: cy,
                   deviceId: fetId,
                   terminal: 'gate',
                   terminalNode: `${fetId}.gate`,
                   currentBus: fet.gate[0],
                   ariaLabel: `${fetId} Gate Bus`,
-                  align: 'left',
+                  align: facing,
                 })}
                 {renderWirePillDropdown({
-                  x: id === 'discharge_nmos' ? cx + 18 : cx + 22,
-                  y: id === 'discharge_nmos' ? 252 : cy - 34,
+                  x: drainPillX,
+                  y: drainPillY,
                   deviceId: fetId,
                   terminal: 'drain',
                   terminalNode: `${fetId}.drain`,
                   currentBus: fet.drain[0],
                   ariaLabel: `${fetId} Drain Bus`,
-                  align: 'right',
+                  align: drainAlign,
                 })}
               </g>
             );
