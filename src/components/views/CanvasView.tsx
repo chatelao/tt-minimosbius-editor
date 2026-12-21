@@ -263,6 +263,63 @@ export function CanvasView({ state, onOpenPopover }: CanvasViewProps) {
         {renderFetCard('nmos_left', 'NMOS Left (Side A)', 'nmos')}
         {renderFetCard('pmos_right', 'PMOS Right (Side B)', 'pmos')}
         {renderFetCard('nmos_right', 'NMOS Right (Side B)', 'nmos')}
+
+        {/* Differential Pairs */}
+        {(['pmos_dp', 'nmos_dp'] as const).map((dpId) => {
+          const dp = config.devices.diff_pairs[dpId];
+          const isPmos = dpId === 'pmos_dp';
+          const isUsed =
+            placed[dpId] ||
+            dp.left.gate.length > 0 ||
+            dp.right.gate.length > 0 ||
+            dp.left.drain.length > 0 ||
+            dp.right.drain.length > 0 ||
+            dp.rail_bypass.closed;
+          if (!isUsed) return null;
+          const bypassId = isPmos ? 'dpp.rail_bypass' : 'dpn.rail_bypass';
+          return (
+            <div key={dpId} class="panel-card" data-diffpair-card={dpId} style={{ minWidth: '250px', borderColor: '#c4b5fd' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                <strong style={{ fontSize: '12px' }}>
+                  {isPmos ? 'PMOS Diff Pair (4× Fixed)' : 'NMOS Diff Pair (4× Fixed)'}
+                </strong>
+                <button
+                  type="button"
+                  class="btn"
+                  style={{ padding: '1px 6px', fontSize: '10px' }}
+                  onClick={() => studioStore.removeDevice(dpId)}
+                >
+                  Remove
+                </button>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', fontSize: '11px', marginBottom: '8px' }}>
+                <div>G+ (1–3A): {renderNetPill(dpId, 'left.gate', `${dpId}.left.gate`, dp.left.gate[0])}</div>
+                <div>G− (1–3B): {renderNetPill(dpId, 'right.gate', `${dpId}.right.gate`, dp.right.gate[0])}</div>
+                <div>D+ (A): {renderNetPill(dpId, 'left.drain', `${dpId}.left.drain`, dp.left.drain[0])}</div>
+                <div>D− (B): {renderNetPill(dpId, 'right.drain', `${dpId}.right.drain`, dp.right.drain[0])}</div>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                <WidthStepper
+                  label="Tail"
+                  mult={dp.tail_mult}
+                  legalMults={[2, 4, 6, 8]}
+                  onChange={(m) => studioStore.setDeviceMult(dpId, m)}
+                />
+                <button
+                  type="button"
+                  class="btn"
+                  style={{ fontSize: '10px', padding: '2px 6px' }}
+                  onClick={() => studioStore.toggleSwitch(bypassId)}
+                >
+                  {dp.rail_bypass.closed ? `Bypass: ${isPmos ? 'VAPWR' : 'VGND'}` : `Bypass ${isPmos ? 'VAPWR' : 'VGND'}`}
+                </button>
+              </div>
+              <div style={{ marginTop: '6px', fontSize: '10px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
+                Bias: ua[0] (hardwired)
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       <div class="rail-banner rail-vgnd">

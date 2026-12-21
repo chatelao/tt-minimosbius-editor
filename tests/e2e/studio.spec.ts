@@ -173,6 +173,35 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     await expect(page.locator('[data-switch-node="true"][aria-checked="true"]')).toHaveCount(0);
   });
 
+  test('placing a Diff Pair renders full interactive widget in Swimlanes and Canvas', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 820 });
+    await page.goto('/');
+
+    // Place PMOS Diff Pair from left Singleton Silicon Inventory
+    await page.getByRole('button', { name: /Diff Pairs \(2 \/ 2\)/ }).click();
+    await expect(page.locator('.sidebar-left')).toContainText('Diff Pairs (1 / 2)');
+
+    const dpWidget = page.locator('[data-diffpair-widget="pmos_dp"]');
+    await expect(dpWidget).toBeVisible();
+    await expect(dpWidget).toContainText('PMOS Diff Pair');
+    await expect(dpWidget.locator('[data-wire-dropdown]')).toHaveCount(4);
+    await expect(dpWidget.locator('[role="switch"]')).toHaveCount(1);
+
+    // Select valid 1-3A gate & verify tail width stepper
+    await page.getByLabel('pmos_dp Left Gate Bus').selectOption('1A');
+    await page.getByLabel('Increase pmos_dp Tail').click();
+    await expect(dpWidget).toContainText('4×');
+
+    // Capture screenshot verifying the 5-column Swimlanes layout with PMOS Diff Pair
+    await page.screenshot({ path: 'test-results/swimlanes-diffpair-verify.png' });
+
+    // Switch to Canvas view and confirm Diff Pair card is also rendered
+    await page.getByRole('tablist', { name: 'Workspace Views' }).getByRole('tab', { name: 'Canvas' }).click();
+    const dpCard = page.locator('[data-diffpair-card="pmos_dp"]');
+    await expect(dpCard).toBeVisible();
+    await expect(dpCard).toContainText('4×');
+  });
+
   test('Offline single-file dist/index.html loads with zero network requests', async ({ browser }) => {
     const context = await browser.newContext({ offline: true });
     const page = await context.newPage();

@@ -292,6 +292,47 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
         bus: fet.drain[0] ?? null,
         colIndex: colIdx,
       });
+    } else if (id === 'pmos_dp' || id === 'nmos_dp') {
+      const dp = config.devices.diff_pairs[id];
+      const isPmos = id === 'pmos_dp';
+      const inY = isPmos ? 248 : 232;
+      const drainY = isPmos ? 314 : 166;
+      anchors.push({
+        id: `${id}.left.gate`,
+        node: `${id}.left.gate`,
+        x: cx - 72,
+        y: inY,
+        dir: 'left',
+        bus: dp.left.gate[0] ?? null,
+        colIndex: colIdx,
+      });
+      anchors.push({
+        id: `${id}.right.gate`,
+        node: `${id}.right.gate`,
+        x: cx + 76,
+        y: inY,
+        dir: 'right',
+        bus: dp.right.gate[0] ?? null,
+        colIndex: colIdx,
+      });
+      anchors.push({
+        id: `${id}.left.drain`,
+        node: `${id}.left.drain`,
+        x: cx - 72,
+        y: drainY,
+        dir: 'left',
+        bus: dp.left.drain[0] ?? null,
+        colIndex: colIdx,
+      });
+      anchors.push({
+        id: `${id}.right.drain`,
+        node: `${id}.right.drain`,
+        x: cx + 76,
+        y: drainY,
+        dir: 'right',
+        bus: dp.right.drain[0] ?? null,
+        colIndex: colIdx,
+      });
     }
   });
 
@@ -956,6 +997,177 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                   terminalNode: `${fetId}.drain`,
                   currentBus: fet.drain[0],
                   ariaLabel: `${fetId} Drain Bus`,
+                })}
+              </g>
+            );
+          }
+
+          if (id === 'pmos_dp' || id === 'nmos_dp') {
+            const dp = config.devices.diff_pairs[id];
+            const isPmos = id === 'pmos_dp';
+            const railY = isPmos ? RAIL_TOP_Y : RAIL_BOT_Y;
+            const railColor = isPmos ? '#dc2626' : '#1e293b';
+            const railName = isPmos ? 'VAPWR' : 'VGND';
+            const bypassSwitchId = isPmos ? 'dpp.rail_bypass' : 'dpn.rail_bypass';
+            const bypassClosed = dp.rail_bypass.closed;
+            const tailCy = isPmos ? 154 : 334;
+            const commonY = isPmos ? 196 : 292;
+            const inY = isPmos ? 248 : 232;
+            const drainY = isPmos ? 314 : 166;
+            const drainEndY = isPmos ? 274 : 206;
+
+            return (
+              <g key={id} data-diffpair-widget={id}>
+                <rect
+                  x={x0 + 14}
+                  y={96}
+                  width={COL_W - 28}
+                  height={284}
+                  rx="8"
+                  fill="none"
+                  stroke="#c4b5fd"
+                  stroke-width="1.4"
+                />
+                <text x={cx} y={114} text-anchor="middle" font-size="10" font-weight="700" fill="#4c1d95">
+                  {isPmos ? 'PMOS Diff Pair (4× Fixed)' : 'NMOS Diff Pair (4× Fixed)'}
+                </text>
+
+                {/* Tail current source connected to supply rail */}
+                <line
+                  x1={cx + 8}
+                  y1={isPmos ? railY : tailCy + 26}
+                  x2={cx + 8}
+                  y2={isPmos ? tailCy - 26 : railY}
+                  stroke={railColor}
+                  stroke-width="2"
+                />
+                <InlineMosfet cx={cx} cy={tailCy} polarity={isPmos ? 'pmos' : 'nmos'} />
+                <g>
+                  <line x1={cx - 56} y1={tailCy} x2={cx - 28} y2={tailCy} stroke="#64748b" stroke-width="1.8" />
+                  <text x={cx - 86} y={tailCy + 3} font-size="9" font-family="monospace" font-weight="700" fill="#475569">
+                    ua[0]
+                  </text>
+                </g>
+                <InlineWidthBadge
+                  x={cx + 28}
+                  y={tailCy}
+                  mult={dp.tail_mult}
+                  legalMults={[2, 4, 6, 8]}
+                  label={`${id} Tail`}
+                  onChange={(m) => studioStore.setDeviceMult(id, m)}
+                />
+
+                {/* Clickable Tail Rail Bypass Switch (ctrl[171] / ctrl[175]) */}
+                <circle
+                  cx={cx + 8}
+                  cy={isPmos ? tailCy - 30 : tailCy + 30}
+                  r="4.5"
+                  fill={bypassClosed ? '#16a34a' : '#fff'}
+                  stroke="#0f172a"
+                  stroke-width="1.4"
+                  style={{ cursor: 'pointer' }}
+                  tabIndex={0}
+                  role="switch"
+                  aria-checked={bypassClosed}
+                  aria-label={`${id} tail bypass to ${railName} ${bypassClosed ? 'Closed' : 'Open'}`}
+                  onClick={() => studioStore.toggleSwitch(bypassSwitchId)}
+                  onKeyDown={(e) => {
+                    if (e.key === ' ' || e.key === 'Enter') {
+                      e.preventDefault();
+                      studioStore.toggleSwitch(bypassSwitchId);
+                    }
+                  }}
+                >
+                  <title>{`Toggle ${id} rail bypass to ${railName}`}</title>
+                </circle>
+
+                {/* Common tail node -> differential pair sources */}
+                <line
+                  x1={cx + 8}
+                  y1={isPmos ? tailCy + 26 : commonY}
+                  x2={cx + 8}
+                  y2={isPmos ? commonY : tailCy - 26}
+                  stroke="#334155"
+                  stroke-width="1.8"
+                />
+                <line x1={cx - 38} y1={commonY} x2={cx + 54} y2={commonY} stroke="#334155" stroke-width="1.8" />
+                <line
+                  x1={cx - 38}
+                  y1={isPmos ? commonY : inY + 26}
+                  x2={cx - 38}
+                  y2={isPmos ? inY - 26 : commonY}
+                  stroke="#334155"
+                  stroke-width="1.8"
+                />
+                <line
+                  x1={cx + 54}
+                  y1={isPmos ? commonY : inY + 26}
+                  x2={cx + 54}
+                  y2={isPmos ? inY - 26 : commonY}
+                  stroke="#334155"
+                  stroke-width="1.8"
+                />
+
+                {/* Matched 4x differential input FETs */}
+                <InlineMosfet cx={cx - 46} cy={inY} polarity={isPmos ? 'pmos' : 'nmos'} />
+                <InlineMosfet cx={cx + 46} cy={inY} polarity={isPmos ? 'pmos' : 'nmos'} />
+                <text x={cx - 46} y={inY + (isPmos ? 40 : -34)} text-anchor="middle" font-size="8.5" font-family="monospace" fill="#475569">
+                  IN+ 4×
+                </text>
+                <text x={cx + 46} y={inY + (isPmos ? 40 : -34)} text-anchor="middle" font-size="8.5" font-family="monospace" fill="#475569">
+                  IN− 4×
+                </text>
+
+                {/* Drain stubs */}
+                <path
+                  d={`M ${cx - 38} ${drainEndY} L ${cx - 38} ${drainY} L ${cx - 72} ${drainY}`}
+                  fill="none"
+                  stroke="#334155"
+                  stroke-width="1.8"
+                />
+                <path
+                  d={`M ${cx + 54} ${drainEndY} L ${cx + 54} ${drainY} L ${cx + 76} ${drainY}`}
+                  fill="none"
+                  stroke="#334155"
+                  stroke-width="1.8"
+                />
+
+                {/* Inline wire-mounted dropdowns for G+/G- (1-3) and D+/D- (1-6) */}
+                {renderWirePillDropdown({
+                  x: cx - 76,
+                  y: inY,
+                  deviceId: id,
+                  terminal: 'left.gate',
+                  terminalNode: `${id}.left.gate`,
+                  currentBus: dp.left.gate[0],
+                  ariaLabel: `${id} Left Gate Bus`,
+                })}
+                {renderWirePillDropdown({
+                  x: cx + 76,
+                  y: inY,
+                  deviceId: id,
+                  terminal: 'right.gate',
+                  terminalNode: `${id}.right.gate`,
+                  currentBus: dp.right.gate[0],
+                  ariaLabel: `${id} Right Gate Bus`,
+                })}
+                {renderWirePillDropdown({
+                  x: cx - 76,
+                  y: drainY,
+                  deviceId: id,
+                  terminal: 'left.drain',
+                  terminalNode: `${id}.left.drain`,
+                  currentBus: dp.left.drain[0],
+                  ariaLabel: `${id} Left Drain Bus`,
+                })}
+                {renderWirePillDropdown({
+                  x: cx + 76,
+                  y: drainY,
+                  deviceId: id,
+                  terminal: 'right.drain',
+                  terminalNode: `${id}.right.drain`,
+                  currentBus: dp.right.drain[0],
+                  ariaLabel: `${id} Right Drain Bus`,
                 })}
               </g>
             );
