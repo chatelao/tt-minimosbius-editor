@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { evaluateOrder, getActiveStageBlocks, solveMinimalTensionOrder } from '../core/auto-order';
 import { encodeConfigToHex } from '../core/bitstream';
 import { studioStore, type PresetName } from '../core/store';
+import { TWO_TRANSISTOR_PRESETS } from '../hardware/presets';
 import { InventorySidebar } from './InventorySidebar';
 import { PrintSheet } from './PrintSheet';
 import { RightInspector } from './RightInspector';
@@ -307,10 +308,19 @@ export function AppShell() {
             }}
           >
             <option value="">Templates ▾</option>
-            <option value="mini555">Mini-555 Oscillator (DRC OK)</option>
-            <option value="mini555_warning">Mini-555 (DRC Warning Demo)</option>
-            <option value="cmos_inverter">CMOS Inverter 1×/1× (Fig. 1)</option>
-            <option value="blank">Blank Matrix</option>
+            <optgroup label="Core Templates">
+              <option value="mini555">Mini-555 Oscillator (DRC OK)</option>
+              <option value="mini555_warning">Mini-555 (DRC Warning Demo)</option>
+              <option value="cmos_inverter">CMOS Inverter 1×/1× (Fig. 1)</option>
+              <option value="blank">Blank Matrix</option>
+            </optgroup>
+            <optgroup label="Two-Transistor Circuits (Top 15)">
+              {TWO_TRANSISTOR_PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </optgroup>
           </select>
 
           <button type="button" class="btn" onClick={() => setImportOpen(true)}>

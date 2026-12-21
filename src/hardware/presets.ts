@@ -262,3 +262,254 @@ export function createCmosInverterPreset(): MiniMosbiusConfig {
 
   return cfg;
 }
+
+export type TwoTransistorPresetId =
+  | 'tt_inv_2x1x'
+  | 'tt_inv_4x2x'
+  | 'tt_inv_1x4x'
+  | 'tt_inv_side_b'
+  | 'tt_cs_nmos_pmos_load'
+  | 'tt_cs_pmos_nmos_load'
+  | 'tt_sf_nmos'
+  | 'tt_sf_pmos'
+  | 'tt_nmos_mirror_1_1'
+  | 'tt_nmos_mirror_1_4'
+  | 'tt_pmos_mirror_1_1'
+  | 'tt_pmos_mirror_1_4'
+  | 'tt_transmission_gate'
+  | 'tt_cascode_nmos'
+  | 'tt_cascode_pmos';
+
+export const TWO_TRANSISTOR_PRESETS: ReadonlyArray<{ id: TwoTransistorPresetId; label: string }> = [
+  { id: 'tt_inv_2x1x', label: '1. CMOS Inverter (2×P / 1×N Balanced)' },
+  { id: 'tt_inv_4x2x', label: '2. CMOS Inverter (4×P / 2×N High-Drive)' },
+  { id: 'tt_inv_1x4x', label: '3. CMOS Inverter (1×P / 4×N Low-Skew)' },
+  { id: 'tt_inv_side_b', label: '4. CMOS Inverter (Side B, 2×P / 1×N)' },
+  { id: 'tt_cs_nmos_pmos_load', label: '5. CS Amp (NMOS + Diode PMOS Load)' },
+  { id: 'tt_cs_pmos_nmos_load', label: '6. CS Amp (PMOS + Diode NMOS Load)' },
+  { id: 'tt_sf_nmos', label: '7. NMOS Source Follower (Buffer)' },
+  { id: 'tt_sf_pmos', label: '8. PMOS Source Follower (Level Shifter)' },
+  { id: 'tt_nmos_mirror_1_1', label: '9. NMOS Current Mirror (1:1)' },
+  { id: 'tt_nmos_mirror_1_4', label: '10. NMOS Current Mirror (1:4)' },
+  { id: 'tt_pmos_mirror_1_1', label: '11. PMOS Current Mirror (1:1)' },
+  { id: 'tt_pmos_mirror_1_4', label: '12. PMOS Current Mirror (1:4)' },
+  { id: 'tt_transmission_gate', label: '13. CMOS Transmission Gate (Analog Switch)' },
+  { id: 'tt_cascode_nmos', label: '14. NMOS Cascode Stack (2-FET)' },
+  { id: 'tt_cascode_pmos', label: '15. PMOS Cascode Stack (2-FET)' },
+];
+
+export function createTwoTransistorPreset(id: TwoTransistorPresetId): MiniMosbiusConfig {
+  const cfg = createBlankConfig();
+  const f = cfg.devices.standalone_mosfets;
+
+  switch (id) {
+    case 'tt_inv_2x1x':
+      cfg.studio_ui.placed_devices = { pmos_left: true, nmos_left: true };
+      cfg.studio_ui.stage_order = ['cmos_inverter'];
+      f.pmos_left.mult = 2;
+      f.pmos_left.gate = ['1A'];
+      f.pmos_left.drain = ['3A'];
+      f.pmos_left.vdd_tie!.closed = true;
+      f.nmos_left.mult = 1;
+      f.nmos_left.gate = ['1A'];
+      f.nmos_left.drain = ['3A'];
+      f.nmos_left.gnd_tie!.closed = true;
+      break;
+
+    case 'tt_inv_4x2x':
+      cfg.studio_ui.placed_devices = { pmos_left: true, nmos_left: true };
+      cfg.studio_ui.stage_order = ['cmos_inverter'];
+      f.pmos_left.mult = 4;
+      f.pmos_left.gate = ['1A'];
+      f.pmos_left.drain = ['3A'];
+      f.pmos_left.vdd_tie!.closed = true;
+      f.nmos_left.mult = 2;
+      f.nmos_left.gate = ['1A'];
+      f.nmos_left.drain = ['3A'];
+      f.nmos_left.gnd_tie!.closed = true;
+      break;
+
+    case 'tt_inv_1x4x':
+      cfg.studio_ui.placed_devices = { pmos_left: true, nmos_left: true };
+      cfg.studio_ui.stage_order = ['cmos_inverter'];
+      f.pmos_left.mult = 1;
+      f.pmos_left.gate = ['1A'];
+      f.pmos_left.drain = ['3A'];
+      f.pmos_left.vdd_tie!.closed = true;
+      f.nmos_left.mult = 4;
+      f.nmos_left.gate = ['1A'];
+      f.nmos_left.drain = ['3A'];
+      f.nmos_left.gnd_tie!.closed = true;
+      break;
+
+    case 'tt_inv_side_b':
+      cfg.studio_ui.placed_devices = { pmos_right: true, nmos_right: true };
+      cfg.studio_ui.stage_order = ['pmos_right', 'nmos_right'];
+      f.pmos_right.mult = 2;
+      f.pmos_right.gate = ['2B'];
+      f.pmos_right.drain = ['4B'];
+      f.pmos_right.vdd_tie!.closed = true;
+      f.nmos_right.mult = 1;
+      f.nmos_right.gate = ['2B'];
+      f.nmos_right.drain = ['4B'];
+      f.nmos_right.gnd_tie!.closed = true;
+      break;
+
+    case 'tt_cs_nmos_pmos_load':
+      cfg.studio_ui.placed_devices = { pmos_left: true, nmos_left: true };
+      cfg.studio_ui.stage_order = ['cmos_inverter'];
+      f.nmos_left.mult = 4;
+      f.nmos_left.gate = ['1A'];
+      f.nmos_left.drain = ['3A'];
+      f.nmos_left.gnd_tie!.closed = true;
+      f.pmos_left.mult = 1;
+      f.pmos_left.gate = ['3A'];
+      f.pmos_left.drain = ['3A'];
+      f.pmos_left.vdd_tie!.closed = true;
+      break;
+
+    case 'tt_cs_pmos_nmos_load':
+      cfg.studio_ui.placed_devices = { pmos_left: true, nmos_left: true };
+      cfg.studio_ui.stage_order = ['cmos_inverter'];
+      f.pmos_left.mult = 4;
+      f.pmos_left.gate = ['1A'];
+      f.pmos_left.drain = ['3A'];
+      f.pmos_left.vdd_tie!.closed = true;
+      f.nmos_left.mult = 1;
+      f.nmos_left.gate = ['3A'];
+      f.nmos_left.drain = ['3A'];
+      f.nmos_left.gnd_tie!.closed = true;
+      break;
+
+    case 'tt_sf_nmos':
+      cfg.studio_ui.placed_devices = { nmos_left: true, nmos_right: true };
+      cfg.studio_ui.stage_order = ['nmos_left', 'nmos_right'];
+      cfg.buses.center_bridges['3A_3B'].closed = true;
+      cfg.buses.power_ties['4A_VAPWR'].closed = true;
+      f.nmos_left.mult = 4;
+      f.nmos_left.gate = ['1A'];
+      f.nmos_left.drain = ['4A'];
+      f.nmos_left.source = ['3A'];
+      f.nmos_right.mult = 1;
+      f.nmos_right.gate = ['2B'];
+      f.nmos_right.drain = ['3B'];
+      f.nmos_right.gnd_tie!.closed = true;
+      break;
+
+    case 'tt_sf_pmos':
+      cfg.studio_ui.placed_devices = { pmos_left: true, pmos_right: true };
+      cfg.studio_ui.stage_order = ['pmos_left', 'pmos_right'];
+      cfg.buses.center_bridges['3A_3B'].closed = true;
+      cfg.buses.power_ties['5B_VGND'].closed = true;
+      f.pmos_left.mult = 4;
+      f.pmos_left.gate = ['1A'];
+      f.pmos_left.drain = ['5A'];
+      f.pmos_left.source = ['3A'];
+      cfg.buses.center_bridges['5A_5B'].closed = true;
+      f.pmos_right.mult = 1;
+      f.pmos_right.gate = ['2B'];
+      f.pmos_right.drain = ['3B'];
+      f.pmos_right.vdd_tie!.closed = true;
+      break;
+
+    case 'tt_nmos_mirror_1_1':
+      cfg.studio_ui.placed_devices = { nmos_left: true, nmos_right: true };
+      cfg.studio_ui.stage_order = ['nmos_left', 'nmos_right'];
+      cfg.buses.center_bridges['1A_1B'].closed = true;
+      f.nmos_left.mult = 1;
+      f.nmos_left.gate = ['1A'];
+      f.nmos_left.drain = ['1A'];
+      f.nmos_left.gnd_tie!.closed = true;
+      f.nmos_right.mult = 1;
+      f.nmos_right.gate = ['1B'];
+      f.nmos_right.drain = ['4B'];
+      f.nmos_right.gnd_tie!.closed = true;
+      break;
+
+    case 'tt_nmos_mirror_1_4':
+      cfg.studio_ui.placed_devices = { nmos_left: true, nmos_right: true };
+      cfg.studio_ui.stage_order = ['nmos_left', 'nmos_right'];
+      cfg.buses.center_bridges['1A_1B'].closed = true;
+      f.nmos_left.mult = 1;
+      f.nmos_left.gate = ['1A'];
+      f.nmos_left.drain = ['1A'];
+      f.nmos_left.gnd_tie!.closed = true;
+      f.nmos_right.mult = 4;
+      f.nmos_right.gate = ['1B'];
+      f.nmos_right.drain = ['4B'];
+      f.nmos_right.gnd_tie!.closed = true;
+      break;
+
+    case 'tt_pmos_mirror_1_1':
+      cfg.studio_ui.placed_devices = { pmos_left: true, pmos_right: true };
+      cfg.studio_ui.stage_order = ['pmos_left', 'pmos_right'];
+      cfg.buses.center_bridges['1A_1B'].closed = true;
+      f.pmos_left.mult = 1;
+      f.pmos_left.gate = ['1A'];
+      f.pmos_left.drain = ['1A'];
+      f.pmos_left.vdd_tie!.closed = true;
+      f.pmos_right.mult = 1;
+      f.pmos_right.gate = ['1B'];
+      f.pmos_right.drain = ['4B'];
+      f.pmos_right.vdd_tie!.closed = true;
+      break;
+
+    case 'tt_pmos_mirror_1_4':
+      cfg.studio_ui.placed_devices = { pmos_left: true, pmos_right: true };
+      cfg.studio_ui.stage_order = ['pmos_left', 'pmos_right'];
+      cfg.buses.center_bridges['1A_1B'].closed = true;
+      f.pmos_left.mult = 1;
+      f.pmos_left.gate = ['1A'];
+      f.pmos_left.drain = ['1A'];
+      f.pmos_left.vdd_tie!.closed = true;
+      f.pmos_right.mult = 4;
+      f.pmos_right.gate = ['1B'];
+      f.pmos_right.drain = ['4B'];
+      f.pmos_right.vdd_tie!.closed = true;
+      break;
+
+    case 'tt_transmission_gate':
+      cfg.studio_ui.placed_devices = { pmos_left: true, nmos_left: true };
+      cfg.studio_ui.stage_order = ['cmos_inverter'];
+      f.nmos_left.mult = 2;
+      f.nmos_left.gate = ['3A'];
+      f.nmos_left.drain = ['1A'];
+      f.nmos_left.source = ['5A'];
+      f.pmos_left.mult = 2;
+      f.pmos_left.gate = ['2A'];
+      f.pmos_left.drain = ['1A'];
+      f.pmos_left.source = ['5A'];
+      break;
+
+    case 'tt_cascode_nmos':
+      cfg.studio_ui.placed_devices = { nmos_left: true, nmos_right: true };
+      cfg.studio_ui.stage_order = ['nmos_left', 'nmos_right'];
+      cfg.buses.center_bridges['3A_3B'].closed = true;
+      f.nmos_left.mult = 2;
+      f.nmos_left.gate = ['1A'];
+      f.nmos_left.drain = ['3A'];
+      f.nmos_left.gnd_tie!.closed = true;
+      f.nmos_right.mult = 2;
+      f.nmos_right.gate = ['2B'];
+      f.nmos_right.drain = ['4B'];
+      f.nmos_right.source = ['3B'];
+      break;
+
+    case 'tt_cascode_pmos':
+      cfg.studio_ui.placed_devices = { pmos_left: true, pmos_right: true };
+      cfg.studio_ui.stage_order = ['pmos_left', 'pmos_right'];
+      cfg.buses.center_bridges['3A_3B'].closed = true;
+      f.pmos_left.mult = 2;
+      f.pmos_left.gate = ['1A'];
+      f.pmos_left.drain = ['3A'];
+      f.pmos_left.vdd_tie!.closed = true;
+      f.pmos_right.mult = 2;
+      f.pmos_right.gate = ['2B'];
+      f.pmos_right.drain = ['4B'];
+      f.pmos_right.source = ['3B'];
+      break;
+  }
+
+  return cfg;
+}
+

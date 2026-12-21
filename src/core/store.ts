@@ -8,6 +8,8 @@ import {
   createCmosInverterPreset,
   createMini555Preset,
   createMini555WarningDemoPreset,
+  createTwoTransistorPreset,
+  type TwoTransistorPresetId,
 } from '../hardware/presets';
 import { HARDWARE_MAP } from '../hardware/hardware-map';
 import type {
@@ -29,7 +31,7 @@ import type {
   ViewMode,
 } from './types';
 
-export type PresetName = 'mini555' | 'mini555_warning' | 'cmos_inverter' | 'blank';
+export type PresetName = 'mini555' | 'mini555_warning' | 'cmos_inverter' | 'blank' | TwoTransistorPresetId;
 
 export interface ResourceBudget {
   otaUsed: number;
@@ -459,6 +461,9 @@ export class StudioStore {
           break;
         case 'blank':
           next = createBlankConfig();
+          break;
+        default:
+          next = createTwoTransistorPreset(name);
           break;
       }
       next.studio_ui.active_view = prev.studio_ui.active_view;
