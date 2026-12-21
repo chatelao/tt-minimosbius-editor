@@ -726,6 +726,29 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                 <text x={cx} y={114} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
                   Stage: 5T-OTA Comparator
                 </text>
+                <foreignObject x={x0 + COL_W - 38} y={98} width="20" height="20">
+                  <button
+                    type="button"
+                    aria-label="Remove 5T-OTA from schematic"
+                    title="Remove 5T-OTA"
+                    onClick={() => studioStore.removeDevice('ota_5t')}
+                    style={{
+                      width: '18px',
+                      height: '18px',
+                      borderRadius: '999px',
+                      border: '1px solid #fca5a5',
+                      background: '#fef2f2',
+                      color: '#991b1b',
+                      fontSize: '11px',
+                      lineHeight: '16px',
+                      fontWeight: 700,
+                      padding: 0,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ×
+                  </button>
+                </foreignObject>
 
                 {/* Active load PMOS pair: gates face INWARD (M1 facing right, M2 facing left) */}
                 <InlineMosfet cx={cx - 38} cy={158} polarity="pmos" facing="right" />
@@ -866,6 +889,29 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                 <text x={cx} y={136} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
                   PMOS Pull-Up [pmos_left]
                 </text>
+                <foreignObject x={x0 + COL_W - 48} y={121} width="20" height="20">
+                  <button
+                    type="button"
+                    aria-label="Remove pmos_left from schematic"
+                    title="Remove pmos_left"
+                    onClick={() => studioStore.removeDevice('pmos_left')}
+                    style={{
+                      width: '17px',
+                      height: '17px',
+                      borderRadius: '999px',
+                      border: '1px solid #fca5a5',
+                      background: '#fef2f2',
+                      color: '#991b1b',
+                      fontSize: '10px',
+                      lineHeight: '15px',
+                      fontWeight: 700,
+                      padding: 0,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ×
+                  </button>
+                </foreignObject>
                 <InlineMosfet cx={cx} cy={174} polarity="pmos" />
                 <InlineWidthBadge
                   x={cx + 28}
@@ -886,6 +932,29 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                 <text x={cx} y={290} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
                   NMOS Pull-Down [nmos_left]
                 </text>
+                <foreignObject x={x0 + COL_W - 48} y={275} width="20" height="20">
+                  <button
+                    type="button"
+                    aria-label="Remove nmos_left from schematic"
+                    title="Remove nmos_left"
+                    onClick={() => studioStore.removeDevice('nmos_left')}
+                    style={{
+                      width: '17px',
+                      height: '17px',
+                      borderRadius: '999px',
+                      border: '1px solid #fca5a5',
+                      background: '#fef2f2',
+                      color: '#991b1b',
+                      fontSize: '10px',
+                      lineHeight: '15px',
+                      fontWeight: 700,
+                      padding: 0,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ×
+                  </button>
+                </foreignObject>
                 <InlineMosfet cx={cx} cy={326} polarity="nmos" />
                 {nl.gnd_tie?.closed && (
                   <line x1={cx + 8} y1={352} x2={cx + 8} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
@@ -977,6 +1046,29 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                 <text x={cx} y={cy - 36} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
                   {id === 'discharge_nmos' ? 'NMOS Discharge [M_DISCH]' : fetId}
                 </text>
+                <foreignObject x={x0 + COL_W - 48} y={cy - 51} width="20" height="20">
+                  <button
+                    type="button"
+                    aria-label={`Remove ${fetId} from schematic`}
+                    title={`Remove ${fetId}`}
+                    onClick={() => studioStore.removeDevice(fetId)}
+                    style={{
+                      width: '17px',
+                      height: '17px',
+                      borderRadius: '999px',
+                      border: '1px solid #fca5a5',
+                      background: '#fef2f2',
+                      color: '#991b1b',
+                      fontSize: '10px',
+                      lineHeight: '15px',
+                      fontWeight: 700,
+                      padding: 0,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ×
+                  </button>
+                </foreignObject>
 
                 {isPmos && fet.vdd_tie?.closed && (
                   <line x1={cx + 8} y1={RAIL_TOP_Y} x2={cx + 8} y2={cy - 26} stroke="#dc2626" stroke-width="2" />
@@ -1093,6 +1185,29 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                 <text x={cx} y={112} text-anchor="middle" font-size="10" font-weight="700" fill="#4c1d95">
                   {isPmos ? 'PMOS Diff Pair (4×)' : 'NMOS Diff Pair (4×)'}
                 </text>
+                <foreignObject x={x0 + COL_W - 38} y={98} width="20" height="20">
+                  <button
+                    type="button"
+                    aria-label={`Remove ${id} from schematic`}
+                    title={`Remove ${id}`}
+                    onClick={() => studioStore.removeDevice(id)}
+                    style={{
+                      width: '18px',
+                      height: '18px',
+                      borderRadius: '999px',
+                      border: '1px solid #fca5a5',
+                      background: '#fef2f2',
+                      color: '#991b1b',
+                      fontSize: '11px',
+                      lineHeight: '16px',
+                      fontWeight: 700,
+                      padding: 0,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ×
+                  </button>
+                </foreignObject>
 
                 <InlineMosfet cx={cx - 8} cy={tailCy} polarity={isPmos ? 'pmos' : 'nmos'} facing="left" />
                 <g>

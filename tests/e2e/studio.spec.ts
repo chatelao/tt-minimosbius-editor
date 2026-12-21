@@ -173,17 +173,23 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     await expect(page.locator('[data-switch-node="true"][aria-checked="true"]')).toHaveCount(0);
   });
 
-  test('placing a Diff Pair renders full interactive widget in Swimlanes and Canvas', async ({ page }) => {
+  test('left menu separates PMOS/NMOS Diff Pairs and supports removing elements from menu and Swimlanes', async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 1440, height: 820 });
     await page.goto('/');
 
-    // Place PMOS Diff Pair from left Singleton Silicon Inventory
-    await page.getByRole('button', { name: /Diff Pairs \(2 \/ 2\)/ }).click();
-    await expect(page.locator('.sidebar-left')).toContainText('Diff Pairs (1 / 2)');
+    // Both PMOS and NMOS Diff Pairs appear separately in the left menu
+    await expect(page.locator('.sidebar-left')).toContainText('PMOS Diff Pair (1 / 1)');
+    await expect(page.locator('.sidebar-left')).toContainText('NMOS Diff Pair (1 / 1)');
+
+    // Place PMOS Diff Pair from left menu
+    await page.getByRole('button', { name: 'Place PMOS Diff Pair' }).click();
+    await expect(page.locator('.sidebar-left')).toContainText('PMOS Diff Pair (0 / 1)');
+    await expect(page.locator('.sidebar-left')).toContainText('NMOS Diff Pair (1 / 1)');
 
     const dpWidget = page.locator('[data-diffpair-widget="pmos_dp"]');
     await expect(dpWidget).toBeVisible();
-    await expect(dpWidget).toContainText('PMOS Diff Pair');
     await expect(dpWidget.locator('[data-wire-dropdown]')).toHaveCount(4);
     await expect(dpWidget.locator('[role="switch"]')).toHaveCount(1);
 
@@ -192,14 +198,24 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     await page.getByLabel('Increase pmos_dp Tail').click();
     await expect(dpWidget).toContainText('4×');
 
-    // Capture screenshot verifying the 5-column Swimlanes layout with PMOS Diff Pair
+    // Capture screenshot verifying separate inventory + × remove buttons
     await page.screenshot({ path: 'test-results/swimlanes-diffpair-verify.png' });
 
-    // Switch to Canvas view and confirm Diff Pair card is also rendered
+    // Remove PMOS Diff Pair directly from the left menu
+    await page.getByRole('button', { name: 'Remove PMOS Diff Pair' }).click();
+    await expect(page.locator('.sidebar-left')).toContainText('PMOS Diff Pair (1 / 1)');
+    await expect(page.locator('[data-diffpair-widget="pmos_dp"]')).toHaveCount(0);
+
+    // Place NMOS Diff Pair, confirm in Canvas, then remove via Swimlanes × button
+    await page.getByRole('button', { name: 'Place NMOS Diff Pair' }).click();
+    await expect(page.locator('.sidebar-left')).toContainText('NMOS Diff Pair (0 / 1)');
     await page.getByRole('tablist', { name: 'Workspace Views' }).getByRole('tab', { name: 'Canvas' }).click();
-    const dpCard = page.locator('[data-diffpair-card="pmos_dp"]');
-    await expect(dpCard).toBeVisible();
-    await expect(dpCard).toContainText('4×');
+    await expect(page.locator('[data-diffpair-card="nmos_dp"]')).toBeVisible();
+
+    await page.getByRole('tablist', { name: 'Workspace Views' }).getByRole('tab', { name: 'Swimlanes' }).click();
+    await page.getByRole('button', { name: 'Remove nmos_dp from schematic' }).click();
+    await expect(page.locator('.sidebar-left')).toContainText('NMOS Diff Pair (1 / 1)');
+    await expect(page.locator('[data-diffpair-widget="nmos_dp"]')).toHaveCount(0);
   });
 
   test('Offline single-file dist/index.html loads with zero network requests', async ({ browser }) => {
