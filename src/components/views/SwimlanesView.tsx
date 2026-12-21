@@ -16,52 +16,64 @@ const RAIL_TOP_Y = 56;
 const RAIL_BOT_Y = 432;
 const SVG_H = 478;
 
-/** Crisp inline SVG dot-PMOS / no-dot-NMOS transistor centered at (cx, cy) */
+/** Crisp inline SVG dot-PMOS / no-dot-NMOS transistor centered at (cx, cy).
+ * facing='left' (default): gate exits left (cx - 28), S/D rail at (cx + 8).
+ * facing='right' (mirrored): gate exits right (cx + 28), S/D rail at (cx - 8).
+ */
 function InlineMosfet({
   cx,
   cy,
   polarity,
+  facing = 'left',
   topLabel,
   botLabel,
 }: {
   cx: number;
   cy: number;
   polarity: 'pmos' | 'nmos';
+  facing?: 'left' | 'right';
   topLabel?: string;
   botLabel?: string;
 }) {
   const isPmos = polarity === 'pmos';
   const stroke = '#334155';
-  // Gate enters from left at (cx - 26, cy)
-  // Top lead at (cx + 8, cy - 26), Bottom lead at (cx + 8, cy + 26)
+  const dir = facing === 'right' ? -1 : 1; // +1 = gate left, -1 = gate right
+  const sdX = cx + 8 * dir;
+  const chX = cx - 4 * dir;
+  const gBarX = cx - 10 * dir;
+  const bubbleX = cx - 15 * dir;
+  const gTipX = cx - 28 * dir;
+  const gLabelX = facing === 'right' ? cx + 17 : cx - 24;
+  const sdLabelX = facing === 'right' ? cx - 18 : cx + 12;
+
   return (
     <g>
       {/* Top lead */}
-      <line x1={cx + 8} y1={cy - 26} x2={cx + 8} y2={cy - 14} stroke={stroke} stroke-width="1.8" />
-      <line x1={cx - 4} y1={cy - 14} x2={cx + 8} y2={cy - 14} stroke={stroke} stroke-width="1.8" />
+      <line x1={sdX} y1={cy - 26} x2={sdX} y2={cy - 14} stroke={stroke} stroke-width="1.8" />
+      <line x1={chX} y1={cy - 14} x2={sdX} y2={cy - 14} stroke={stroke} stroke-width="1.8" />
       {/* Channel bar */}
-      <line x1={cx - 4} y1={cy - 16} x2={cx - 4} y2={cy + 16} stroke={stroke} stroke-width="2.2" />
+      <line x1={chX} y1={cy - 16} x2={chX} y2={cy + 16} stroke={stroke} stroke-width="2.2" />
       {/* Bottom lead */}
-      <line x1={cx - 4} y1={cy + 14} x2={cx + 8} y2={cy + 14} stroke={stroke} stroke-width="1.8" />
-      <line x1={cx + 8} y1={cy + 14} x2={cx + 8} y2={cy + 26} stroke={stroke} stroke-width="1.8" />
+      <line x1={chX} y1={cy + 14} x2={sdX} y2={cy + 14} stroke={stroke} stroke-width="1.8" />
+      <line x1={sdX} y1={cy + 14} x2={sdX} y2={cy + 26} stroke={stroke} stroke-width="1.8" />
       {/* Gate bar */}
-      <line x1={cx - 10} y1={cy - 13} x2={cx - 10} y2={cy + 13} stroke={stroke} stroke-width="2" />
+      <line x1={gBarX} y1={cy - 13} x2={gBarX} y2={cy + 13} stroke={stroke} stroke-width="2" />
       {/* Gate bubble (PMOS) or direct line (NMOS) */}
       {isPmos ? (
         <>
-          <circle cx={cx - 15} cy={cy} r="3.8" fill="#ffffff" stroke={stroke} stroke-width="1.8" />
-          <line x1={cx - 28} y1={cy} x2={cx - 19} y2={cy} stroke={stroke} stroke-width="1.8" />
+          <circle cx={bubbleX} cy={cy} r="3.8" fill="#ffffff" stroke={stroke} stroke-width="1.8" />
+          <line x1={gTipX} y1={cy} x2={cx - 19 * dir} y2={cy} stroke={stroke} stroke-width="1.8" />
         </>
       ) : (
-        <line x1={cx - 28} y1={cy} x2={cx - 10} y2={cy} stroke={stroke} stroke-width="1.8" />
+        <line x1={gTipX} y1={cy} x2={gBarX} y2={cy} stroke={stroke} stroke-width="1.8" />
       )}
-      <text x={cx - 24} y={cy - 6} font-size="9" font-family="monospace" fill="#475569">
+      <text x={gLabelX} y={cy - 6} font-size="8.5" font-family="monospace" fill="#475569">
         G
       </text>
-      <text x={cx + 13} y={cy - 14} font-size="9" font-family="monospace" fill="#475569">
+      <text x={sdLabelX} y={cy - 14} font-size="8.5" font-family="monospace" fill="#475569">
         {topLabel ?? (isPmos ? 'S' : 'D')}
       </text>
-      <text x={cx + 13} y={cy + 21} font-size="9" font-family="monospace" fill="#475569">
+      <text x={sdLabelX} y={cy + 21} font-size="8.5" font-family="monospace" fill="#475569">
         {botLabel ?? (isPmos ? 'D' : 'S')}
       </text>
     </g>
@@ -198,7 +210,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
       anchors.push({
         id: 'ota_5t.left.gate',
         node: 'ota_5t.left.gate',
-        x: cx - 72,
+        x: cx - 82,
         y: 252,
         dir: 'left',
         bus: ota.left.gate[0] ?? null,
@@ -207,7 +219,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
       anchors.push({
         id: 'ota_5t.right.gate',
         node: 'ota_5t.right.gate',
-        x: cx + 76,
+        x: cx + 82,
         y: 252,
         dir: 'right',
         bus: ota.right.gate[0] ?? null,
@@ -226,7 +238,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
         anchors.push({
           id: 'ota_5t.left.drain',
           node: 'ota_5t.left.drain',
-          x: cx - 72,
+          x: cx - 76,
           y: 204,
           dir: 'left',
           bus: ota.left.drain[0],
@@ -309,7 +321,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
       anchors.push({
         id: `${id}.right.gate`,
         node: `${id}.right.gate`,
-        x: cx + 76,
+        x: cx + 72,
         y: inY,
         dir: 'right',
         bus: dp.right.gate[0] ?? null,
@@ -318,7 +330,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
       anchors.push({
         id: `${id}.left.drain`,
         node: `${id}.left.drain`,
-        x: cx - 72,
+        x: cx - 64,
         y: drainY,
         dir: 'left',
         bus: dp.left.drain[0] ?? null,
@@ -327,7 +339,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
       anchors.push({
         id: `${id}.right.drain`,
         node: `${id}.right.drain`,
-        x: cx + 76,
+        x: cx + 64,
         y: drainY,
         dir: 'right',
         bus: dp.right.drain[0] ?? null,
@@ -338,7 +350,7 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
 
   const routed = routeSignalWires(anchors, config, netlist, 396);
 
-  /** Inline wire-mounted dropdown pill (PDF Figures 3 & 4) */
+  /** Compact inline wire-mounted dropdown pill sized tightly to NC or active rail label */
   const renderWirePillDropdown = (opts: {
     x: number;
     y: number;
@@ -347,8 +359,10 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
     terminalNode: string;
     currentBus: BusId | undefined;
     ariaLabel: string;
+    align?: 'left' | 'right' | 'center';
   }) => {
     const legal = getLegalBusesForTerminal(opts.deviceId, opts.terminal);
+    const displayLabel = opts.currentBus ? netlist.busLabels[opts.currentBus] : 'NC';
     const row = opts.currentBus ? getRowFromBus(opts.currentBus) : 1;
     const aaPillColors: Record<number, string> = {
       1: '#0369a1',
@@ -362,21 +376,33 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
     const lockKey = `${opts.deviceId}.${opts.terminal}`;
     const locked = Boolean(config.studio_ui.pin_locks[lockKey]);
 
+    // Functional minimum width: label text + tiny caret + gear button
+    const selectW = Math.max(20, displayLabel.length * 6.5 + 8);
+    const pillW = Math.ceil(selectW + 22);
+    const foX =
+      opts.align === 'left'
+        ? opts.x - pillW
+        : opts.align === 'right'
+          ? opts.x
+          : opts.x - pillW / 2;
+
     // Legal rows that can be bridged
     const legalRows = [...new Set(legal.map((b) => getRowFromBus(b)))];
 
     return (
-      <foreignObject x={opts.x - 36} y={opts.y - 12} width="78" height="24" style={{ overflow: 'visible' }}>
+      <foreignObject x={foX} y={opts.y - 11} width={pillW + 4} height="22" style={{ overflow: 'visible' }}>
         <div
           data-wire-dropdown={lockKey}
           style={{
             display: 'inline-flex',
             alignItems: 'center',
+            gap: '1px',
             background: bg,
             borderRadius: '999px',
-            padding: '0 2px',
-            height: '23px',
-            boxShadow: '0 1px 3px rgba(15, 23, 42, 0.25)',
+            padding: '0 2px 0 4px',
+            height: '20px',
+            width: `${pillW}px`,
+            boxShadow: '0 1px 2px rgba(15, 23, 42, 0.24)',
           }}
         >
           <select
@@ -394,16 +420,21 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
               }
             }}
             style={{
+              appearance: 'none',
+              WebkitAppearance: 'none',
               background: 'transparent',
               color: '#ffffff',
               border: 'none',
               outline: 'none',
               fontFamily: 'var(--font-mono)',
               fontWeight: 700,
-              fontSize: '10.5px',
-              padding: '0 2px 0 6px',
+              fontSize: '9.5px',
+              lineHeight: '20px',
+              padding: '0 1px',
+              margin: 0,
               cursor: 'pointer',
-              maxWidth: '58px',
+              width: `${selectW}px`,
+              textAlign: 'center',
             }}
           >
             <option value="" style={{ background: '#fff', color: '#0f172a' }}>
@@ -422,6 +453,12 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
               ))}
             </optgroup>
           </select>
+          <span
+            aria-hidden="true"
+            style={{ color: 'rgba(255,255,255,0.85)', fontSize: '8px', pointerEvents: 'none', marginLeft: '-4px', marginRight: '1px' }}
+          >
+            ▾
+          </span>
           <button
             type="button"
             aria-label={`Inspect ${lockKey}`}
@@ -441,13 +478,13 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
               background: 'rgba(255,255,255,0.22)',
               color: '#fff',
               borderRadius: '999px',
-              width: '15px',
-              height: '15px',
-              fontSize: '9px',
-              lineHeight: '15px',
+              width: '13px',
+              height: '13px',
+              fontSize: '8px',
+              lineHeight: '13px',
               padding: 0,
               cursor: 'pointer',
-              marginRight: '2px',
+              flexShrink: 0,
             }}
           >
             {locked ? '🔒' : '⚙'}
@@ -679,48 +716,51 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                   stroke="#cbd5e1"
                   stroke-width="1.3"
                 />
+
+                {/* VAPWR vertical feeds to PMOS active load (drawn behind title mask) */}
+                <line x1={cx - 46} y1={RAIL_TOP_Y} x2={cx - 46} y2={132} stroke="#dc2626" stroke-width="2" />
+                <line x1={cx + 46} y1={RAIL_TOP_Y} x2={cx + 46} y2={132} stroke="#dc2626" stroke-width="2" />
+
+                {/* White mask behind stage title so rail lines never strike through text */}
+                <rect x={cx - 72} y={102} width="144" height="17" rx="4" fill="#ffffff" />
                 <text x={cx} y={114} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
                   Stage: 5T-OTA Comparator
                 </text>
 
-                {/* VAPWR vertical feeds to PMOS active load */}
-                <line x1={cx - 38} y1={RAIL_TOP_Y} x2={cx - 38} y2={132} stroke="#dc2626" stroke-width="2" />
-                <line x1={cx + 54} y1={RAIL_TOP_Y} x2={cx + 54} y2={132} stroke="#dc2626" stroke-width="2" />
+                {/* Active load PMOS pair: gates face INWARD (M1 facing right, M2 facing left) */}
+                <InlineMosfet cx={cx - 38} cy={158} polarity="pmos" facing="right" />
+                <InlineMosfet cx={cx + 38} cy={158} polarity="pmos" facing="left" />
 
-                {/* Active load PMOS pair */}
-                <InlineMosfet cx={cx - 46} cy={158} polarity="pmos" />
-                <InlineMosfet cx={cx + 46} cy={158} polarity="pmos" />
-
-                {/* Permanently joined PMOS mirror gate */}
+                {/* Permanently joined PMOS mirror gate strictly BETWEEN M1 and M2 (zero overlap!) */}
                 <line
-                  x1={cx - 72}
+                  x1={cx - 10}
                   y1={158}
-                  x2={cx + 18}
+                  x2={cx + 10}
                   y2={158}
                   stroke={floating ? '#d97706' : '#334155'}
                   stroke-width="1.8"
                   stroke-dasharray={floating ? '3 2' : undefined}
                 />
-                {/* Clickable Left Diode Tie (ctrl[190]) */}
+                {/* Clickable Left Diode Tie (ctrl[190]) dropping cleanly below M1 */}
                 <line
-                  x1={cx - 38}
-                  y1={194}
-                  x2={cx - 26}
-                  y2={194}
+                  x1={cx}
+                  y1={158}
+                  x2={cx}
+                  y2={198}
                   stroke={leftTie ? '#16a34a' : '#cbd5e1'}
                   stroke-width="1.8"
                 />
                 <line
-                  x1={cx - 26}
-                  y1={158}
-                  x2={cx - 26}
-                  y2={194}
+                  x1={cx - 46}
+                  y1={198}
+                  x2={cx}
+                  y2={198}
                   stroke={leftTie ? '#16a34a' : '#cbd5e1'}
                   stroke-width="1.8"
                 />
                 <circle
-                  cx={cx - 26}
-                  cy={194}
+                  cx={cx - 22}
+                  cy={198}
                   r="4.5"
                   fill={leftTie ? '#16a34a' : '#fff'}
                   stroke="#0f172a"
@@ -742,34 +782,34 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                 </circle>
 
                 {/* Drain-to-drain links between PMOS load and NMOS diff pair */}
-                <line x1={cx - 38} y1={184} x2={cx - 38} y2={226} stroke="#334155" stroke-width="1.8" />
-                <line x1={cx + 54} y1={184} x2={cx + 54} y2={226} stroke="#334155" stroke-width="1.8" />
+                <line x1={cx - 46} y1={184} x2={cx - 46} y2={226} stroke="#334155" stroke-width="1.8" />
+                <line x1={cx + 46} y1={184} x2={cx + 46} y2={226} stroke="#334155" stroke-width="1.8" />
 
                 {/* Output D- wire stub right */}
-                <circle cx={cx + 54} cy={204} r="3.2" fill="#d97706" />
-                <line x1={cx + 54} y1={204} x2={cx + 82} y2={204} stroke="#d97706" stroke-width="2" />
+                <circle cx={cx + 46} cy={204} r="3.2" fill="#b45309" />
+                <line x1={cx + 46} y1={204} x2={cx + 76} y2={204} stroke="#b45309" stroke-width="2" />
 
-                {/* NMOS diff pair inputs (4x fixed) */}
-                <InlineMosfet cx={cx - 46} cy={252} polarity="nmos" />
-                <InlineMosfet cx={cx + 46} cy={252} polarity="nmos" />
+                {/* NMOS diff pair inputs (4x fixed): gates face OUTWARD */}
+                <InlineMosfet cx={cx - 54} cy={252} polarity="nmos" facing="left" />
+                <InlineMosfet cx={cx + 54} cy={252} polarity="nmos" facing="right" />
 
                 {/* Common source tail node */}
-                <line x1={cx - 38} y1={278} x2={cx - 38} y2={292} stroke="#334155" stroke-width="1.8" />
-                <line x1={cx + 54} y1={278} x2={cx + 54} y2={292} stroke="#334155" stroke-width="1.8" />
-                <line x1={cx - 38} y1={292} x2={cx + 54} y2={292} stroke="#334155" stroke-width="1.8" />
-                <line x1={cx + 8} y1={292} x2={cx + 8} y2={308} stroke="#334155" stroke-width="1.8" />
+                <line x1={cx - 46} y1={278} x2={cx - 46} y2={292} stroke="#334155" stroke-width="1.8" />
+                <line x1={cx + 46} y1={278} x2={cx + 46} y2={292} stroke="#334155" stroke-width="1.8" />
+                <line x1={cx - 46} y1={292} x2={cx + 46} y2={292} stroke="#334155" stroke-width="1.8" />
+                <line x1={cx} y1={292} x2={cx} y2={308} stroke="#334155" stroke-width="1.8" />
 
                 {/* Tail NMOS hardwired to ua[0] (NO dropdown!) */}
-                <InlineMosfet cx={cx} cy={334} polarity="nmos" />
-                <line x1={cx + 8} y1={360} x2={cx + 8} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
+                <InlineMosfet cx={cx - 8} cy={334} polarity="nmos" facing="left" />
+                <line x1={cx} y1={360} x2={cx} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
                 <g data-testid="ota-tail-hardwired">
-                  <line x1={cx - 56} y1={334} x2={cx - 28} y2={334} stroke="#64748b" stroke-width="1.8" />
-                  <text x={cx - 86} y={337} font-size="9" font-family="monospace" font-weight="700" fill="#475569">
+                  <line x1={cx - 62} y1={334} x2={cx - 36} y2={334} stroke="#64748b" stroke-width="1.8" />
+                  <text x={cx - 92} y={337} font-size="9" font-family="monospace" font-weight="700" fill="#475569">
                     ua[0]
                   </text>
                 </g>
                 <InlineWidthBadge
-                  x={cx + 28}
+                  x={cx + 24}
                   y={334}
                   mult={ota.tail_current_source.mult}
                   legalMults={[2, 4, 6, 8]}
@@ -777,33 +817,36 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                   onChange={(m) => studioStore.setDeviceMult('ota_5t', m)}
                 />
 
-                {/* Inline wire-mounted dropdowns directly on the pin stubs */}
+                {/* Compact inline wire-mounted dropdowns positioned OUTSIDE transistor gates/drains */}
                 {renderWirePillDropdown({
-                  x: cx - 78,
+                  x: cx - 72,
                   y: 252,
                   deviceId: 'ota_5t',
                   terminal: 'left.gate',
                   terminalNode: 'ota_5t.left.gate',
                   currentBus: ota.left.gate[0],
                   ariaLabel: 'OTA Left Gate Bus',
+                  align: 'left',
                 })}
                 {renderWirePillDropdown({
-                  x: cx + 78,
-                  y: 274,
+                  x: cx + 72,
+                  y: 252,
                   deviceId: 'ota_5t',
                   terminal: 'right.gate',
                   terminalNode: 'ota_5t.right.gate',
                   currentBus: ota.right.gate[0],
                   ariaLabel: 'OTA Right Gate Bus',
+                  align: 'right',
                 })}
                 {renderWirePillDropdown({
-                  x: cx + 82,
+                  x: cx + 56,
                   y: 204,
                   deviceId: 'ota_5t',
                   terminal: 'right.drain',
                   terminalNode: 'ota_5t.right.drain',
                   currentBus: ota.right.drain[0],
                   ariaLabel: 'OTA Right Drain Bus',
+                  align: 'right',
                 })}
               </g>
             );
@@ -816,12 +859,13 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
               <g key={id}>
                 {/* PMOS Pull-Up box */}
                 <rect x={x0 + 26} y={118} width={COL_W - 52} height={112} rx="8" fill="#fff" stroke="#e2e8f0" stroke-width="1.2" />
-                <text x={cx} y={136} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
-                  PMOS Pull-Up [pmos_left]
-                </text>
                 {pl.vdd_tie?.closed && (
                   <line x1={cx + 8} y1={RAIL_TOP_Y} x2={cx + 8} y2={148} stroke="#dc2626" stroke-width="2" />
                 )}
+                <rect x={cx - 72} y={124} width="144" height="16" rx="4" fill="#ffffff" />
+                <text x={cx} y={136} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
+                  PMOS Pull-Up [pmos_left]
+                </text>
                 <InlineMosfet cx={cx} cy={174} polarity="pmos" />
                 <InlineWidthBadge
                   x={cx + 28}
@@ -857,31 +901,34 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
 
                 {/* Inline wire-mounted dropdowns directly on G & shared D wires */}
                 {renderWirePillDropdown({
-                  x: cx - 64,
+                  x: cx - 32,
                   y: 174,
                   deviceId: 'pmos_left',
                   terminal: 'gate',
                   terminalNode: 'pmos_left.gate',
                   currentBus: pl.gate[0],
                   ariaLabel: 'PMOS Left Gate Bus',
+                  align: 'left',
                 })}
                 {renderWirePillDropdown({
-                  x: cx - 64,
+                  x: cx - 32,
                   y: 326,
                   deviceId: 'nmos_left',
                   terminal: 'gate',
                   terminalNode: 'nmos_left.gate',
                   currentBus: nl.gate[0],
                   ariaLabel: 'NMOS Left Gate Bus',
+                  align: 'left',
                 })}
                 {renderWirePillDropdown({
-                  x: cx + 74,
+                  x: cx + 22,
                   y: 250,
                   deviceId: 'nmos_left',
                   terminal: 'drain',
                   terminalNode: 'nmos_left.drain',
                   currentBus: nl.drain[0],
                   ariaLabel: 'NMOS Left Drain Bus',
+                  align: 'right',
                 })}
               </g>
             );
@@ -981,22 +1028,24 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                 )}
 
                 {renderWirePillDropdown({
-                  x: cx - 64,
+                  x: cx - 32,
                   y: cy,
                   deviceId: fetId,
                   terminal: 'gate',
                   terminalNode: `${fetId}.gate`,
                   currentBus: fet.gate[0],
                   ariaLabel: `${fetId} Gate Bus`,
+                  align: 'left',
                 })}
                 {renderWirePillDropdown({
-                  x: id === 'discharge_nmos' ? cx + 48 : cx + 52,
+                  x: id === 'discharge_nmos' ? cx + 18 : cx + 22,
                   y: id === 'discharge_nmos' ? 252 : cy - 34,
                   deviceId: fetId,
                   terminal: 'drain',
                   terminalNode: `${fetId}.drain`,
                   currentBus: fet.drain[0],
                   ariaLabel: `${fetId} Drain Bus`,
+                  align: 'right',
                 })}
               </g>
             );
@@ -1028,28 +1077,32 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
                   stroke="#c4b5fd"
                   stroke-width="1.4"
                 />
-                <text x={cx} y={114} text-anchor="middle" font-size="10" font-weight="700" fill="#4c1d95">
-                  {isPmos ? 'PMOS Diff Pair (4× Fixed)' : 'NMOS Diff Pair (4× Fixed)'}
-                </text>
 
-                {/* Tail current source connected to supply rail */}
+                {/* Tail current source connected to supply rail (drawn behind title mask) */}
                 <line
-                  x1={cx + 8}
+                  x1={cx}
                   y1={isPmos ? railY : tailCy + 26}
-                  x2={cx + 8}
+                  x2={cx}
                   y2={isPmos ? tailCy - 26 : railY}
                   stroke={railColor}
                   stroke-width="2"
                 />
-                <InlineMosfet cx={cx} cy={tailCy} polarity={isPmos ? 'pmos' : 'nmos'} />
+
+                {/* White mask behind title so VAPWR/VGND drop never strikes through text */}
+                <rect x={cx - 72} y={100} width="144" height="17" rx="4" fill="#ffffff" />
+                <text x={cx} y={112} text-anchor="middle" font-size="10" font-weight="700" fill="#4c1d95">
+                  {isPmos ? 'PMOS Diff Pair (4×)' : 'NMOS Diff Pair (4×)'}
+                </text>
+
+                <InlineMosfet cx={cx - 8} cy={tailCy} polarity={isPmos ? 'pmos' : 'nmos'} facing="left" />
                 <g>
-                  <line x1={cx - 56} y1={tailCy} x2={cx - 28} y2={tailCy} stroke="#64748b" stroke-width="1.8" />
-                  <text x={cx - 86} y={tailCy + 3} font-size="9" font-family="monospace" font-weight="700" fill="#475569">
+                  <line x1={cx - 60} y1={tailCy} x2={cx - 36} y2={tailCy} stroke="#64748b" stroke-width="1.8" />
+                  <text x={cx - 90} y={tailCy + 3} font-size="9" font-family="monospace" font-weight="700" fill="#475569">
                     ua[0]
                   </text>
                 </g>
                 <InlineWidthBadge
-                  x={cx + 28}
+                  x={cx + 22}
                   y={tailCy}
                   mult={dp.tail_mult}
                   legalMults={[2, 4, 6, 8]}
@@ -1059,8 +1112,8 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
 
                 {/* Clickable Tail Rail Bypass Switch (ctrl[171] / ctrl[175]) */}
                 <circle
-                  cx={cx + 8}
-                  cy={isPmos ? tailCy - 30 : tailCy + 30}
+                  cx={cx}
+                  cy={isPmos ? tailCy - 28 : tailCy + 28}
                   r="4.5"
                   fill={bypassClosed ? '#16a34a' : '#fff'}
                   stroke="#0f172a"
@@ -1083,91 +1136,95 @@ export function SwimlanesView({ state, onOpenPopover }: SwimlanesViewProps) {
 
                 {/* Common tail node -> differential pair sources */}
                 <line
-                  x1={cx + 8}
+                  x1={cx}
                   y1={isPmos ? tailCy + 26 : commonY}
-                  x2={cx + 8}
+                  x2={cx}
                   y2={isPmos ? commonY : tailCy - 26}
                   stroke="#334155"
                   stroke-width="1.8"
                 />
-                <line x1={cx - 38} y1={commonY} x2={cx + 54} y2={commonY} stroke="#334155" stroke-width="1.8" />
+                <line x1={cx - 34} y1={commonY} x2={cx + 34} y2={commonY} stroke="#334155" stroke-width="1.8" />
                 <line
-                  x1={cx - 38}
+                  x1={cx - 34}
                   y1={isPmos ? commonY : inY + 26}
-                  x2={cx - 38}
+                  x2={cx - 34}
                   y2={isPmos ? inY - 26 : commonY}
                   stroke="#334155"
                   stroke-width="1.8"
                 />
                 <line
-                  x1={cx + 54}
+                  x1={cx + 34}
                   y1={isPmos ? commonY : inY + 26}
-                  x2={cx + 54}
+                  x2={cx + 34}
                   y2={isPmos ? inY - 26 : commonY}
                   stroke="#334155"
                   stroke-width="1.8"
                 />
 
-                {/* Matched 4x differential input FETs */}
-                <InlineMosfet cx={cx - 46} cy={inY} polarity={isPmos ? 'pmos' : 'nmos'} />
-                <InlineMosfet cx={cx + 46} cy={inY} polarity={isPmos ? 'pmos' : 'nmos'} />
-                <text x={cx - 46} y={inY + (isPmos ? 40 : -34)} text-anchor="middle" font-size="8.5" font-family="monospace" fill="#475569">
-                  IN+ 4×
+                {/* Matched 4x differential input FETs: gates face OUTWARD */}
+                <InlineMosfet cx={cx - 42} cy={inY} polarity={isPmos ? 'pmos' : 'nmos'} facing="left" />
+                <InlineMosfet cx={cx + 42} cy={inY} polarity={isPmos ? 'pmos' : 'nmos'} facing="right" />
+                <text x={cx - 18} y={inY + (isPmos ? 36 : -30)} text-anchor="middle" font-size="8" font-family="monospace" fill="#475569">
+                  +4×
                 </text>
-                <text x={cx + 46} y={inY + (isPmos ? 40 : -34)} text-anchor="middle" font-size="8.5" font-family="monospace" fill="#475569">
-                  IN− 4×
+                <text x={cx + 18} y={inY + (isPmos ? 36 : -30)} text-anchor="middle" font-size="8" font-family="monospace" fill="#475569">
+                  −4×
                 </text>
 
-                {/* Drain stubs */}
+                {/* Drain stubs pointing outward */}
                 <path
-                  d={`M ${cx - 38} ${drainEndY} L ${cx - 38} ${drainY} L ${cx - 72} ${drainY}`}
+                  d={`M ${cx - 34} ${drainEndY} L ${cx - 34} ${drainY} L ${cx - 64} ${drainY}`}
                   fill="none"
                   stroke="#334155"
                   stroke-width="1.8"
                 />
                 <path
-                  d={`M ${cx + 54} ${drainEndY} L ${cx + 54} ${drainY} L ${cx + 76} ${drainY}`}
+                  d={`M ${cx + 34} ${drainEndY} L ${cx + 34} ${drainY} L ${cx + 64} ${drainY}`}
                   fill="none"
                   stroke="#334155"
                   stroke-width="1.8"
                 />
 
-                {/* Inline wire-mounted dropdowns for G+/G- (1-3) and D+/D- (1-6) */}
+                {/* Compact outward wire-mounted dropdowns for G+/G- (1-3) and D+/D- (1-6) */}
                 {renderWirePillDropdown({
-                  x: cx - 76,
+                  x: cx - 64,
                   y: inY,
                   deviceId: id,
                   terminal: 'left.gate',
                   terminalNode: `${id}.left.gate`,
                   currentBus: dp.left.gate[0],
                   ariaLabel: `${id} Left Gate Bus`,
+                  align: 'left',
                 })}
                 {renderWirePillDropdown({
-                  x: cx + 76,
+                  x: cx + 64,
                   y: inY,
                   deviceId: id,
                   terminal: 'right.gate',
                   terminalNode: `${id}.right.gate`,
                   currentBus: dp.right.gate[0],
                   ariaLabel: `${id} Right Gate Bus`,
+                  align: 'right',
                 })}
                 {renderWirePillDropdown({
-                  x: cx - 76,
+                  x: cx - 56,
                   y: drainY,
                   deviceId: id,
                   terminal: 'left.drain',
                   terminalNode: `${id}.left.drain`,
                   currentBus: dp.left.drain[0],
                   ariaLabel: `${id} Left Drain Bus`,
+                  align: 'left',
                 })}
                 {renderWirePillDropdown({
-                  x: cx + 76,
+                  x: cx + 56,
                   y: drainY,
                   deviceId: id,
                   terminal: 'right.drain',
                   terminalNode: `${id}.right.drain`,
                   currentBus: dp.right.drain[0],
                   ariaLabel: `${id} Right Drain Bus`,
+                  align: 'right',
                 })}
               </g>
             );
