@@ -81,5 +81,33 @@ describe('Double-Wire Prevention & Crossing Bridge Bumps', () => {
     const w1a = res.wires.find((w) => w.label === '1A')!;
     expect(w1a.pathD).toMatch(/A 6 6 0 0 1/);
   });
+
+  it('gives top/bottom pins vertical clearance and routes diode feedback trunk between boxes', () => {
+    const cfg = createMini555Preset();
+    cfg.buses.center_bridges['1A_1B'].closed = true;
+    cfg.devices.standalone_mosfets.pmos_left.drain = ['1A'];
+    cfg.devices.standalone_mosfets.pmos_left.gate = ['1A'];
+    cfg.devices.standalone_mosfets.pmos_right.gate = ['1B'];
+    const net = extractNetlist(cfg);
+    const anchors: PinAnchor[] = [
+      { id: 'pmos_left.drain', node: 'pmos_left.drain', x: 120, y: 241, dir: 'bottom', bus: '1A', colIndex: 0 },
+      { id: 'pmos_left.gate', node: 'pmos_left.gate', x: 232, y: 174, dir: 'right', bus: '1A', colIndex: 0 },
+      { id: 'pmos_right.gate', node: 'pmos_right.gate', x: 280, y: 174, dir: 'left', bus: '1B', colIndex: 1 },
+    ];
+    const res = routeSignalWires(anchors, cfg, net);
+    const w1ab = res.wires.find((w) => w.label === '1AB')!;
+    expect(w1ab).toBeDefined();
+    // Must drop below y=241 with clearance (y=255), NOT hug y=241
+    const bottomHoriz = w1ab.segments.find((s) => Math.abs(s.y1 - s.y2) < 0.5 && s.y1 > 241);
+    expect(bottomHoriz).toBeDefined();
+    expect(bottomHoriz!.y1).toBe(255);
+    // Vertical feedback trunk must sit in the external gap between x=232 and x=280 (trunkX=256)
+    const trunk = w1ab.segments.find((s) => Math.abs(s.x1 - s.x2) < 0.5 && s.x1 > 232 && s.x1 < 280);
+    expect(trunk).toBeDefined();
+    expect(trunk!.x1).toBe(256);
+    // Must feed externally into gate pill from the right (junction at (256, 174))
+    expect(w1ab.junctions.some((j) => j.x === 256 && j.y === 174)).toBe(true);
+  });
 });
+
 

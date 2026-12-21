@@ -98,8 +98,65 @@ export function routeSignalWires(
       const targets = sorted.slice(1);
       const rightTargets = targets.filter((t) => t.x > src.x + 1);
       const sameXTargets = targets.filter((t) => Math.abs(t.x - src.x) <= 1);
+      const vertPins = sorted.filter((a) => a.dir === 'top' || a.dir === 'bottom');
+      const horizPins = sorted.filter((a) => a.dir === 'left' || a.dir === 'right');
 
-      if (rightTargets.length === 0) {
+      // When a top/bottom port (e.g. standalone FET drain) connects to a horizontal port on the same
+      // module (diode-connected FET), give clear breathing room outside the box and route the vertical
+      // trunk in the external gap between boxes rather than inside the box.
+      if (vertPins.length > 0 && horizPins.length > 0) {
+        const VERT_PAD = 14;
+        const EXT_OFFSET = 14;
+        const leftHoriz = horizPins.filter((h) => h.dir === 'right');
+        const rightHoriz = horizPins.filter((h) => h.dir === 'left');
+
+        let trunkX: number;
+        if (leftHoriz.length > 0 && rightHoriz.length > 0) {
+          const maxLeftX = Math.max(...leftHoriz.map((h) => h.x));
+          const minRightX = Math.min(...rightHoriz.map((h) => h.x));
+          trunkX = Math.round((maxLeftX + minRightX) / 2);
+        } else if (leftHoriz.length > 0) {
+          trunkX = Math.max(...leftHoriz.map((h) => h.x)) + EXT_OFFSET;
+        } else {
+          trunkX = Math.min(...rightHoriz.map((h) => h.x)) - EXT_OFFSET;
+        }
+
+        const trunkYs: number[] = [];
+        for (const v of vertPins) {
+          const stubY = v.dir === 'bottom' ? v.y + VERT_PAD : v.y - VERT_PAD;
+          addSeg(v.x, v.y, v.x, stubY);
+          addSeg(v.x, stubY, trunkX, stubY);
+          trunkYs.push(stubY);
+        }
+        for (const h of horizPins) {
+          addSeg(h.x, h.y, trunkX, h.y);
+          trunkYs.push(h.y);
+        }
+
+        const minY = Math.min(...trunkYs);
+        const maxY = Math.max(...trunkYs);
+        addSeg(trunkX, minY, trunkX, maxY);
+
+        // Place junction dots at any 3+-way T-junctions on the external trunk (including top/bottom ends)
+        const seenY = new Set<number>();
+        for (const ty of trunkYs) {
+          const ry = Math.round(ty);
+          if (seenY.has(ry)) continue;
+          seenY.add(ry);
+          const hasLeft =
+            vertPins.some((v) => Math.abs((v.dir === 'bottom' ? v.y + VERT_PAD : v.y - VERT_PAD) - ty) < 1 && v.x < trunkX - 1) ||
+            horizPins.some((h) => Math.abs(h.y - ty) < 1 && h.x < trunkX - 1);
+          const hasRight =
+            vertPins.some((v) => Math.abs((v.dir === 'bottom' ? v.y + VERT_PAD : v.y - VERT_PAD) - ty) < 1 && v.x > trunkX + 1) ||
+            horizPins.some((h) => Math.abs(h.y - ty) < 1 && h.x > trunkX + 1);
+          const hasUp = minY < ty - 1;
+          const hasDown = maxY > ty + 1;
+          const degree = (hasLeft ? 1 : 0) + (hasRight ? 1 : 0) + (hasUp ? 1 : 0) + (hasDown ? 1 : 0);
+          if (degree >= 3) {
+            junctions.push({ x: trunkX, y: ty });
+          }
+        }
+      } else if (rightTargets.length === 0) {
         // Vertical same-column net
         const allYs = [src.y, ...sameXTargets.map((t) => t.y)];
         addSeg(src.x, Math.min(...allYs), src.x, Math.max(...allYs));
