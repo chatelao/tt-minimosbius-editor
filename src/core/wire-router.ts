@@ -218,28 +218,70 @@ export function routeSignalWires(
     } else {
       // Non-adjacent columns: route via dedicated horizontal channel track below devices,
       // keeping a clean minimal lead-out clearance from every pin/dropdown before turning up or down.
+      // Closeby vertical drops of the SAME net are unified into a single shared trunk.
       const PIN_CLEARANCE = 16;
-      const yTrack = baseTrackY + (trackSlot % 5) * 11;
+      const CLUSTER_DIST = 36;
+      const yTrack = baseTrackY + (trackSlot % 5) * 14;
       trackSlot++;
 
-      const leadPoints = sorted.map((a) => {
+      const rawLeads = sorted.map((a) => {
         if (a.dir === 'right') return { a, lx: a.x + PIN_CLEARANCE };
         if (a.dir === 'left') return { a, lx: a.x - PIN_CLEARANCE };
         return { a, lx: a.x };
       });
 
-      const xs = leadPoints.map((lp) => lp.lx);
+      // Cluster raw lead X values that are close together so same-signal lines share one vertical trunk
+      const byX = [...rawLeads].sort((p, q) => p.lx - q.lx);
+      const clusters: Array<typeof rawLeads> = [];
+      for (const lp of byX) {
+        const last = clusters[clusters.length - 1];
+        if (last && lp.lx - last[last.length - 1]!.lx <= CLUSTER_DIST) {
+          last.push(lp);
+        } else {
+          clusters.push([lp]);
+        }
+      }
+
+      const trunks = clusters.map((cluster) => {
+        const tx = Math.round(cluster.reduce((sum, lp) => sum + lp.lx, 0) / cluster.length);
+        return { tx, members: cluster };
+      });
+
+      const xs = trunks.map((t) => t.tx);
       const minX = Math.min(...xs);
       const maxX = Math.max(...xs);
       addSeg(minX, yTrack, maxX, yTrack);
 
-      for (const { a, lx } of leadPoints) {
-        if (Math.abs(lx - a.x) > 0.5) {
-          addSeg(a.x, a.y, lx, a.y);
+      for (const { tx, members } of trunks) {
+        const ys = [...members.map((m) => m.a.y), yTrack];
+        const minY = Math.min(...ys);
+        const maxY = Math.max(...ys);
+        addSeg(tx, minY, tx, maxY);
+
+        for (const { a } of members) {
+          if (Math.abs(tx - a.x) > 0.5) {
+            addSeg(a.x, a.y, tx, a.y);
+          }
         }
-        addSeg(lx, a.y, lx, yTrack);
-        if (lx > minX + 1 && lx < maxX - 1) {
-          junctions.push({ x: lx, y: yTrack });
+
+        // Place junction dots where 3+ segments meet on the unified trunk
+        const seenY = new Set<number>();
+        for (const ty of members.map((m) => m.a.y)) {
+          const ry = Math.round(ty);
+          if (seenY.has(ry)) continue;
+          seenY.add(ry);
+          const hasLeft = members.some((m) => Math.abs(m.a.y - ty) < 1 && m.a.x < tx - 1);
+          const hasRight = members.some((m) => Math.abs(m.a.y - ty) < 1 && m.a.x > tx + 1);
+          const hasUp = minY < ty - 1;
+          const hasDown = maxY > ty + 1;
+          const degree = (hasLeft ? 1 : 0) + (hasRight ? 1 : 0) + (hasUp ? 1 : 0) + (hasDown ? 1 : 0);
+          if (degree >= 3) {
+            junctions.push({ x: tx, y: ty });
+          }
+        }
+
+        if (tx > minX + 1 && tx < maxX - 1) {
+          junctions.push({ x: tx, y: yTrack });
         }
       }
     }
@@ -255,6 +297,107 @@ export function routeSignalWires(
       segments,
       junctions,
     });
+  }
+
+  // Separate any collinear or overly close parallel horizontal/vertical segments between different nets
+  // so two unconnected wires always maintain clear visual distance.
+  const SEP_TOL = 8; // treat segments within 8px as too close
+  const SEP_STEP = 12; // minimum parallel spacing between separated wires
+  const segsOverlap1D = (a1: number, a2: number, b1: number, b2: number): boolean => {
+    const loA = Math.min(a1, a2);
+    const hiA = Math.max(a1, a2);
+    const loB = Math.min(b1, b2);
+    const hiB = Math.max(b1, b2);
+    return Math.min(hiA, hiB) - Math.max(loA, loB) > 1;
+  };
+
+  for (let i = 0; i < wires.length; i++) {
+    const wi = wires[i]!;
+    const added: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+    for (let si = 0; si < wi.segments.length; si++) {
+      const s = wi.segments[si]!;
+      const isHoriz = Math.abs(s.y1 - s.y2) < 0.5;
+      const isVert = Math.abs(s.x1 - s.x2) < 0.5;
+      if (!isHoriz && !isVert) continue;
+
+      if (isHoriz) {
+        const collides = (y: number) => {
+          for (let j = 0; j < i; j++) {
+            for (const other of wires[j]!.segments) {
+              if (
+                Math.abs(other.y1 - other.y2) < 0.5 &&
+                Math.abs(other.y1 - y) < SEP_TOL &&
+                segsOverlap1D(s.x1, s.x2, other.x1, other.x2)
+              ) {
+                return true;
+              }
+            }
+          }
+          return false;
+        };
+
+        if (collides(s.y1)) {
+          const origY = s.y1;
+          let targetY = origY;
+          for (let step = 1; step <= 8; step++) {
+            if (!collides(origY - step * SEP_STEP)) {
+              targetY = origY - step * SEP_STEP;
+              break;
+            }
+            if (!collides(origY + step * SEP_STEP)) {
+              targetY = origY + step * SEP_STEP;
+              break;
+            }
+          }
+          if (targetY !== origY) {
+            s.y1 = targetY;
+            s.y2 = targetY;
+            // Reconnect endpoints with short vertical jogs to keep the wire continuous
+            added.push({ x1: s.x1, y1: origY, x2: s.x1, y2: targetY });
+            added.push({ x1: s.x2, y1: origY, x2: s.x2, y2: targetY });
+          }
+        }
+      } else if (isVert) {
+        const collides = (x: number) => {
+          for (let j = 0; j < i; j++) {
+            for (const other of wires[j]!.segments) {
+              if (
+                Math.abs(other.x1 - other.x2) < 0.5 &&
+                Math.abs(other.x1 - x) < SEP_TOL &&
+                segsOverlap1D(s.y1, s.y2, other.y1, other.y2)
+              ) {
+                return true;
+              }
+            }
+          }
+          return false;
+        };
+
+        if (collides(s.x1)) {
+          const origX = s.x1;
+          let targetX = origX;
+          for (let step = 1; step <= 8; step++) {
+            if (!collides(origX + step * SEP_STEP)) {
+              targetX = origX + step * SEP_STEP;
+              break;
+            }
+            if (!collides(origX - step * SEP_STEP)) {
+              targetX = origX - step * SEP_STEP;
+              break;
+            }
+          }
+          if (targetX !== origX) {
+            s.x1 = targetX;
+            s.x2 = targetX;
+            added.push({ x1: origX, y1: s.y1, x2: targetX, y2: s.y1 });
+            added.push({ x1: origX, y1: s.y2, x2: targetX, y2: s.y2 });
+          }
+        }
+      }
+    }
+    if (added.length > 0) {
+      wi.segments.push(...added);
+    }
   }
 
   // Detect true orthogonal crossings (horizontal segment from wire A crossing vertical segment from wire B)

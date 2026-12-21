@@ -7,8 +7,6 @@ import { TWO_TRANSISTOR_PRESETS } from '../hardware/presets';
 import { InventorySidebar } from './InventorySidebar';
 import { PrintSheet } from './PrintSheet';
 import { RightInspector } from './RightInspector';
-import { BusPopover, type PopoverTarget } from './views/BusPopover';
-import { CanvasView } from './views/CanvasView';
 import { CrossbarView } from './views/CrossbarView';
 import { SwimlanesView } from './views/SwimlanesView';
 
@@ -16,7 +14,6 @@ const HEX_HASH_RE = /^#?(?:0x)?([0-9a-fA-F]{48})$/;
 
 export function AppShell() {
   const [state, setState] = useState(() => studioStore.getState());
-  const [popover, setPopover] = useState<PopoverTarget | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
@@ -214,15 +211,6 @@ export function AppShell() {
             <button
               type="button"
               role="tab"
-              aria-selected={activeView === 'canvas'}
-              class={`tab-btn ${activeView === 'canvas' ? 'active' : ''}`}
-              onClick={() => studioStore.setView('canvas')}
-            >
-              Canvas
-            </button>
-            <button
-              type="button"
-              role="tab"
               aria-selected={activeView === 'swimlanes'}
               class={`tab-btn ${activeView === 'swimlanes' ? 'active' : ''}`}
               onClick={() => studioStore.setView('swimlanes')}
@@ -372,15 +360,12 @@ export function AppShell() {
         {showLeft && <InventorySidebar state={state} />}
 
         <main id="main-content" class="workspace-main" tabIndex={-1} aria-label={`${activeView} workspace`}>
-          {activeView === 'canvas' && <CanvasView state={state} onOpenPopover={setPopover} />}
-          {activeView === 'swimlanes' && <SwimlanesView state={state} onOpenPopover={setPopover} />}
+          {activeView === 'swimlanes' && <SwimlanesView state={state} />}
           {activeView === 'crossbar' && <CrossbarView state={state} />}
         </main>
 
         {showRight && <RightInspector state={state} />}
       </div>
-
-      {popover && <BusPopover target={popover} state={state} onClose={() => setPopover(null)} />}
 
       {importOpen && (
         <div class="modal-backdrop" onClick={() => setImportOpen(false)}>

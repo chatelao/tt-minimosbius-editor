@@ -117,7 +117,7 @@ export function PrintSheet({ state }: PrintSheetProps) {
       <div class="ps-section ps-schematic">
         <div class="ps-section-title">Schematic (Current-Flow Swimlanes)</div>
         <div class="ps-swimlanes-scale">
-          <SwimlanesView state={state} onOpenPopover={() => {}} />
+          <SwimlanesView state={state} />
         </div>
       </div>
 

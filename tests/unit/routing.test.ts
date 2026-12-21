@@ -148,6 +148,51 @@ describe('Double-Wire Prevention & Crossing Bridge Bumps', () => {
     expect(vertXs).toContain(456); // 440 + 16
     expect(vertXs).toContain(504); // 520 - 16
   });
+
+  it('separates collinear overlapping horizontal wires from different nets', () => {
+    const cfg = createMini555Preset();
+    cfg.buses.center_bridges['2A_2B'].closed = true;
+    cfg.buses.center_bridges['4A_4B'].closed = true;
+    cfg.devices.standalone_mosfets.pmos_left.gate = ['2A'];
+    cfg.devices.standalone_mosfets.nmos_left.drain = ['4A'];
+    const net = extractNetlist(cfg);
+    const anchors: PinAnchor[] = [
+      { id: 'nmos_left.drain', node: 'nmos_left.drain', x: 300, y: 250, dir: 'right', bus: '4A', colIndex: 0 },
+      { id: 'pad.ua5', node: 'bus:4B', x: 560, y: 250, dir: 'left', bus: '4B', colIndex: 1 },
+      { id: 'pmos_left.gate', node: 'pmos_left.gate', x: 260, y: 250, dir: 'right', bus: '2A', colIndex: 0 },
+      { id: 'pad.ua4', node: 'bus:2B', x: 560, y: 250, dir: 'left', bus: '2B', colIndex: 1 },
+    ];
+    const res = routeSignalWires(anchors, cfg, net);
+    const w4 = res.wires.find((w) => w.label === '4AB')!;
+    const w2 = res.wires.find((w) => w.label === '2AB')!;
+    expect(w4).toBeDefined();
+    expect(w2).toBeDefined();
+    const h4 = w4.segments.find((s) => Math.abs(s.y1 - s.y2) < 0.5 && Math.abs(s.x2 - s.x1) > 100)!;
+    const h2 = w2.segments.find((s) => Math.abs(s.y1 - s.y2) < 0.5 && Math.abs(s.x2 - s.x1) > 100)!;
+    expect(Math.abs(h4.y1 - h2.y1)).toBeGreaterThanOrEqual(12);
+  });
+
+  it('unifies closeby same-signal vertical drops into a single shared trunk', () => {
+    const cfg = createMini555Preset();
+    cfg.buses.center_bridges['2A_2B'].closed = true;
+    const net = extractNetlist(cfg);
+    // Simulate OTA right drain (2B) facing CMOS inverter gates (2A) in the same gap + far output pad
+    const anchors: PinAnchor[] = [
+      { id: 'ota_5t.right.drain', node: 'ota_5t.right.drain', x: 468, y: 204, dir: 'right', bus: '2B', colIndex: 1 },
+      { id: 'pmos_left.gate', node: 'pmos_left.gate', x: 506, y: 174, dir: 'left', bus: '2A', colIndex: 2 },
+      { id: 'nmos_left.gate', node: 'nmos_left.gate', x: 506, y: 326, dir: 'left', bus: '2A', colIndex: 2 },
+      { id: 'pad.ua4', node: 'bus:2B', x: 760, y: 252, dir: 'left', bus: '2B', colIndex: 3 },
+    ];
+    const res = routeSignalWires(anchors, cfg, net);
+    const w2 = res.wires.find((w) => w.label === '2AB')!;
+    expect(w2).toBeDefined();
+    // Only TWO vertical trunks total: one unified trunk in the gap (~488) and one for ua[4] (744)
+    const longVerts = w2.segments.filter((s) => Math.abs(s.x1 - s.x2) < 0.5 && Math.abs(s.y2 - s.y1) > 20);
+    expect(longVerts.length).toBe(2);
+    const gapTrunk = longVerts.find((s) => s.x1 < 600)!;
+    expect(gapTrunk.x1).toBeGreaterThan(468);
+    expect(gapTrunk.x1).toBeLessThan(506);
+  });
 });
 
 

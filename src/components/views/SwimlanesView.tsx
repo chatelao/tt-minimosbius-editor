@@ -5,11 +5,9 @@ import type { BusId } from '../../core/types';
 import { studioStore, type StudioDerivedState } from '../../core/store';
 import { getPcbPinLabel, getLegalBusesForTerminal, type AnalogUaPin } from '../../hardware/hardware-map';
 import { getBusLineHex, getRowFromBus } from '../symbols/busColors';
-import type { PopoverTarget } from './BusPopover';
 
 interface SwimlanesViewProps {
   state: StudioDerivedState;
-  onOpenPopover: (target: PopoverTarget) => void;
 }
 
 const COL_W = 232;
@@ -191,28 +189,53 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
     );
   }
 
-  // Determine which output pads (ua[3..5]) are actively connected to at least one device terminal
-  const outputPadDefs: ReadonlyArray<{ ua: AnalogUaPin; bus: BusId; y: number }> = [
-    { ua: 'ua[3]', bus: '5A', y: 174 },
-    { ua: 'ua[4]', bus: '2B', y: 252 },
-    { ua: 'ua[5]', bus: '4B', y: 330 },
+  const hasOffchipRc = orderedIds.includes('offchip_rc');
+
+  // Classify every analog IO pad (ua[1..5]) by actual netlist direction:
+  // - Input-only or dual-use (in + out) -> LEFT Off-Chip Breadboard
+  // - Output-only (drain / source / current output / rail tie only) -> RIGHT Off-Chip Breadboard
+  const ALL_IO_PADS: ReadonlyArray<{ ua: AnalogUaPin; bus: BusId; defaultY: number }> = [
+    { ua: 'ua[1]', bus: '1A', defaultY: 174 },
+    { ua: 'ua[2]', bus: '3A', defaultY: 228 },
+    { ua: 'ua[3]', bus: '5A', defaultY: 282 },
+    { ua: 'ua[4]', bus: '2B', defaultY: 252 },
+    { ua: 'ua[5]', bus: '4B', defaultY: 330 },
   ];
-  const activeOutputPads = outputPadDefs.filter((p) => {
+
+  const activeInputPads: Array<{ ua: AnalogUaPin; bus: BusId; y: number; dualUse: boolean }> = [];
+  const activeOutputPads: Array<{ ua: AnalogUaPin; bus: BusId; y: number }> = [];
+
+  for (const p of ALL_IO_PADS) {
+    // When offchip_rc is present, ua[1] and ua[2] are rendered directly inside the RC breadboard block
+    if (hasOffchipRc && (p.ua === 'ua[1]' || p.ua === 'ua[2]')) continue;
     const netId = netlist.nodeToNet[`bus:${p.bus}`];
-    if (!netId) return false;
+    if (!netId) continue;
     const info = netlist.nets[netId];
-    return Boolean(info && info.terminals.length > 0);
-  });
+    if (!info || info.terminals.length === 0) continue;
+
+    const hasInput = info.terminals.some((t) => t.endsWith('.gate'));
+    const hasOutput =
+      info.terminals.some((t) => !t.endsWith('.gate')) || info.hasVapwr || info.hasVgnd;
+
+    if (hasInput) {
+      activeInputPads.push({ ua: p.ua, bus: p.bus, y: p.defaultY, dualUse: hasOutput });
+    } else if (hasOutput) {
+      activeOutputPads.push({ ua: p.ua, bus: p.bus, y: p.defaultY });
+    }
+  }
+
+  const showLeftInputBreadboard = !hasOffchipRc && activeInputPads.length > 0;
   const showRightBreadboard = activeOutputPads.length > 0;
-  const rightColIdx = orderedIds.length;
-  const totalCols = orderedIds.length + (showRightBreadboard ? 1 : 0);
+  const leftOffset = showLeftInputBreadboard ? 1 : 0;
+  const rightColIdx = leftOffset + orderedIds.length;
+  const totalCols = leftOffset + orderedIds.length + (showRightBreadboard ? 1 : 0);
 
   const svgW = Math.max(940, totalCols * COL_W + 24);
   const anchors: PinAnchor[] = [];
 
-  // Map each stage id to its column index so we can auto-flip transistors toward their signal partner
+  // Map each stage id to its rendered column index (accounting for optional leftmost Inputs breadboard)
   const stageColMap = new Map<string, number>();
-  orderedIds.forEach((sid, idx) => stageColMap.set(sid, idx));
+  orderedIds.forEach((sid, idx) => stageColMap.set(sid, idx + leftOffset));
 
   const fetIdToStageId = (fetId: string): string => {
     if (fetId === 'nmos_right' && stageColMap.has('discharge_nmos')) return 'discharge_nmos';
@@ -221,6 +244,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
   };
 
   // Determine optimal facing ('left' | 'right') for standalone FETs so gates face their connected net partner
+  // (checking both peer devices AND leftmost/rightmost Off-Chip Breadboard pads).
   const standaloneFacing = new Map<string, 'left' | 'right'>();
   const resolveFetFacing = (fetId: string, colIdx: number): 'left' | 'right' => {
     const netId = netlist.nodeToNet[`${fetId}.gate`];
@@ -237,6 +261,26 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
       if (otherCol < colIdx) hasLeft = true;
       if (otherCol > colIdx) hasRight = true;
     }
+    // Check breadboard pads sharing this net
+    for (const p of activeInputPads) {
+      if (netlist.nodeToNet[`bus:${p.bus}`] === netId) {
+        hasLeft = true;
+      }
+    }
+    if (hasOffchipRc) {
+      const rcCol = stageColMap.get('offchip_rc');
+      if (rcCol !== undefined) {
+        if (netlist.nodeToNet['bus:1A'] === netId || netlist.nodeToNet['bus:3A'] === netId) {
+          if (rcCol < colIdx) hasLeft = true;
+          if (rcCol > colIdx) hasRight = true;
+        }
+      }
+    }
+    for (const p of activeOutputPads) {
+      if (netlist.nodeToNet[`bus:${p.bus}`] === netId) {
+        hasRight = true;
+      }
+    }
     if (hasRight && !hasLeft) return 'right';
     return 'left';
   };
@@ -249,7 +293,8 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
   };
 
   // Register pin anchors right on the outer edge of each box-mounted pill (1/4 out, 3/4 in)
-  orderedIds.forEach((id, colIdx) => {
+  orderedIds.forEach((id, rawIdx) => {
+    const colIdx = rawIdx + leftOffset;
     const x0 = 12 + colIdx * COL_W;
     const cx = x0 + COL_W / 2;
 
@@ -422,14 +467,55 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
   const clampPadY = (y: number, min = PAD_MIN_Y, max = PAD_MAX_Y) =>
     Math.max(min, Math.min(max, Math.round(y)));
 
-  const suggestPadY = (bus: BusId, fallbackY: number): number => {
+  const suggestPadY = (bus: BusId, fallbackY: number, padColIdx: number): number => {
     const netId = netlist.nodeToNet[`bus:${bus}`];
     if (!netId) return fallbackY;
     const matched = anchors.filter((a) => netlist.nodeToNet[a.node] === netId);
     if (matched.length === 0) return fallbackY;
-    // Prefer the closest horizontally adjacent anchor's Y so the wire runs straight horizontal
-    const sum = matched.reduce((acc, a) => acc + a.y, 0);
-    return clampPadY(sum / matched.length);
+    // Check if this net spans non-adjacent columns (routed via bottom channel track y >= 398).
+    // Placing bottom-track pads low in the breadboard avoids crossing adjacent horizontal wires.
+    const cols = [...matched.map((a) => a.colIndex), padColIdx];
+    const isBottomTrack = Math.max(...cols) - Math.min(...cols) > 1;
+    let candidate: number;
+    if (isBottomTrack) {
+      candidate = PAD_MAX_Y;
+    } else {
+      const sum = matched.reduce((acc, a) => acc + a.y, 0);
+      candidate = clampPadY(sum / matched.length);
+    }
+    // Avoid landing on the exact Y of an unrelated net's anchor (prevents collinear overlap)
+    const foreignYs = anchors
+      .filter((a) => netlist.nodeToNet[a.node] && netlist.nodeToNet[a.node] !== netId)
+      .map((a) => a.y);
+    if (foreignYs.some((fy) => Math.abs(fy - candidate) < 10)) {
+      const deltas = isBottomTrack ? [-16, -28, -40, -56] : [-24, 24, -40, 40, -56, 56];
+      for (const delta of deltas) {
+        const next = clampPadY(candidate + delta);
+        if (!foreignYs.some((fy) => Math.abs(fy - next) < 10)) {
+          candidate = next;
+          break;
+        }
+      }
+    }
+    return candidate;
+  };
+
+  // Resolve a sorted list of pads with at least PAD_MIN_GAP between adjacent pads
+  const spacePads = <T extends { y: number }>(pads: T[]): T[] => {
+    const sorted = [...pads].sort((a, b) => a.y - b.y);
+    // Forward pass (push down if too close)
+    for (let i = 1; i < sorted.length; i++) {
+      if (sorted[i]!.y - sorted[i - 1]!.y < PAD_MIN_GAP) {
+        sorted[i]!.y = Math.min(PAD_MAX_Y, sorted[i - 1]!.y + PAD_MIN_GAP);
+      }
+    }
+    // Backward pass (push up if clamped at PAD_MAX_Y)
+    for (let i = sorted.length - 2; i >= 0; i--) {
+      if (sorted[i + 1]!.y - sorted[i]!.y < PAD_MIN_GAP) {
+        sorted[i]!.y = Math.max(PAD_MIN_Y, sorted[i + 1]!.y - PAD_MIN_GAP);
+      }
+    }
+    return sorted;
   };
 
   // Resolve input pad Y positions (leftmost Off-Chip Breadboard)
@@ -439,8 +525,8 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
   if (offchipRcColIdx >= 0) {
     const x0 = 12 + offchipRcColIdx * COL_W;
     // Keep V_C / ua[1] between R_ext (156..200) and C_ext (316..324) so the RC leg stays clean
-    ua1Y = clampPadY(suggestPadY('1A', 252), 210, 300);
-    ua2Y = clampPadY(suggestPadY('3A', 356), PAD_MIN_Y, PAD_MAX_Y);
+    ua1Y = clampPadY(suggestPadY('1A', 252, offchipRcColIdx), 210, 300);
+    ua2Y = clampPadY(suggestPadY('3A', 356, offchipRcColIdx), PAD_MIN_Y, PAD_MAX_Y);
     if (Math.abs(ua2Y - ua1Y) < PAD_MIN_GAP) {
       ua2Y = ua1Y + PAD_MIN_GAP <= PAD_MAX_Y ? ua1Y + PAD_MIN_GAP : ua1Y - PAD_MIN_GAP;
     }
@@ -464,21 +550,33 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
     });
   }
 
+  // Resolve input / dual-use pad Y positions for leftmost Off-Chip Inputs breadboard (when offchip_rc is not present)
+  const resolvedInputPads: Array<{ ua: AnalogUaPin; bus: BusId; y: number; dualUse: boolean }> = [];
+  if (showLeftInputBreadboard) {
+    const x0 = 12; // col 0
+    resolvedInputPads.push(
+      ...spacePads(activeInputPads.map((p) => ({ ...p, y: suggestPadY(p.bus, p.y, 0) }))),
+    );
+    for (const p of resolvedInputPads) {
+      anchors.push({
+        id: `pad.${p.ua.replace(/[\[\]]/g, '')}`,
+        node: `bus:${p.bus}`,
+        x: x0 + 184,
+        y: p.y,
+        dir: 'right',
+        bus: p.bus,
+        colIndex: 0,
+      });
+    }
+  }
+
   // Resolve output pad Y positions (rightmost Off-Chip Breadboard) and enforce minimum vertical separation
   const resolvedOutputPads: Array<{ ua: AnalogUaPin; bus: BusId; y: number }> = [];
   if (showRightBreadboard) {
     const x0 = 12 + rightColIdx * COL_W;
-    const raw = activeOutputPads
-      .map((p) => ({ ...p, y: suggestPadY(p.bus, p.y) }))
-      .sort((a, b) => a.y - b.y);
-    for (let i = 0; i < raw.length; i++) {
-      let y = raw[i]!.y;
-      if (i > 0 && y - raw[i - 1]!.y < PAD_MIN_GAP) {
-        y = Math.min(PAD_MAX_Y, raw[i - 1]!.y + PAD_MIN_GAP);
-      }
-      raw[i]!.y = y;
-      resolvedOutputPads.push(raw[i]!);
-    }
+    resolvedOutputPads.push(
+      ...spacePads(activeOutputPads.map((p) => ({ ...p, y: suggestPadY(p.bus, p.y, rightColIdx) }))),
+    );
     for (const p of resolvedOutputPads) {
       anchors.push({
         id: `pad.${p.ua.replace(/[\[\]]/g, '')}`,
@@ -492,7 +590,12 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
     }
   }
 
-  const leftBoxBottom = Math.max(BREADBOARD_BOT, ua1Y + 40, ua2Y + 40);
+  const leftBoxBottom = Math.max(
+    BREADBOARD_BOT,
+    ua1Y + 40,
+    ua2Y + 40,
+    ...resolvedInputPads.map((p) => p.y + 40),
+  );
   const rightBoxBottom = resolvedOutputPads.reduce((acc, p) => Math.max(acc, p.y + 40), BREADBOARD_BOT);
   const breadboardHeight = Math.max(leftBoxBottom, rightBoxBottom) - BREADBOARD_TOP;
 
@@ -654,7 +757,33 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
         aria-label="Current-Flow Swimlanes Schematic"
       >
         {/* 1. Swimlane dashed column dividers & headers */}
-        {orderedIds.map((id, idx) => {
+        {showLeftInputBreadboard && (
+          <g data-stage-id="offchip_in">
+            <rect
+              x={12 + 3}
+              y={8}
+              width={COL_W - 6}
+              height={SVG_H - 16}
+              rx="8"
+              fill="none"
+              stroke="#e2e8f0"
+              stroke-width="1.2"
+              stroke-dasharray="4 4"
+            />
+            <text
+              x={12 + COL_W / 2}
+              y={26}
+              text-anchor="middle"
+              font-size="11"
+              font-weight="700"
+              fill="#334155"
+            >
+              1. Off-Chip Inputs
+            </text>
+          </g>
+        )}
+        {orderedIds.map((id, rawIdx) => {
+          const idx = rawIdx + leftOffset;
           const x0 = 12 + idx * COL_W;
           const b = blockMap.get(id)!;
           return (
@@ -770,7 +899,71 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
         })()}
 
         {/* 3. Stage Symbols & Vertical Rail Drops (drawn before wires so wires are never hidden behind white card fills) */}
-        {orderedIds.map((id, idx) => {
+        {showLeftInputBreadboard && (() => {
+          const x0 = 12; // col 0
+          return (
+            <g>
+              <rect
+                x={x0 + 30}
+                y={BREADBOARD_TOP}
+                width={154}
+                height={breadboardHeight}
+                rx="8"
+                fill="#f8fafc"
+                stroke="#94a3b8"
+                stroke-width="1.3"
+                stroke-dasharray="4 3"
+              />
+              <text x={x0 + 107} y={BREADBOARD_TOP + 20} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
+                Off-Chip Breadboard
+              </text>
+              <text x={x0 + 107} y={BREADBOARD_TOP + 33} text-anchor="middle" font-size="8.5" fill="#64748b">
+                Inputs & Dual-Use
+              </text>
+              {resolvedInputPads.map((p) => {
+                const row = getRowFromBus(p.bus);
+                const padColor = getBusLineHex(row, p.bus.endsWith('A') ? 'A' : 'B', false);
+                return (
+                  <g key={p.ua}>
+                    <rect
+                      x={x0 + 168}
+                      y={p.y - 8}
+                      width="16"
+                      height="16"
+                      rx="2"
+                      fill="#ffffff"
+                      stroke={padColor}
+                      stroke-width="1.8"
+                    />
+                    <text
+                      x={x0 + 160}
+                      y={p.y - 2}
+                      text-anchor="end"
+                      font-size="9"
+                      font-family="monospace"
+                      font-weight="700"
+                      fill="#0f172a"
+                    >
+                      {p.ua} · Pin {pcb(p.ua)}
+                    </text>
+                    <text
+                      x={x0 + 160}
+                      y={p.y + 9}
+                      text-anchor="end"
+                      font-size="8"
+                      font-family="monospace"
+                      fill="#64748b"
+                    >
+                      Bus {netlist.busLabels[p.bus]}{p.dualUse ? ' (in/out)' : ''}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          );
+        })()}
+        {orderedIds.map((id, rawIdx) => {
+          const idx = rawIdx + leftOffset;
           const x0 = 12 + idx * COL_W;
           const cx = x0 + COL_W / 2;
 
@@ -1574,7 +1767,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                 Off-Chip Breadboard
               </text>
               <text x={x0 + 125} y={BREADBOARD_TOP + 33} text-anchor="middle" font-size="8.5" fill="#64748b">
-                Outputs (ua[3..5])
+                Outputs
               </text>
               {resolvedOutputPads.map((p) => {
                 const row = getRowFromBus(p.bus);

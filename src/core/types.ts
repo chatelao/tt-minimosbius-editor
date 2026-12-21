@@ -16,7 +16,7 @@ export type Mult14 = 1 | 2 | 3 | 4;
 export type Mult28 = 2 | 4 | 6 | 8;
 
 export type PdkTarget = 'sky130' | 'gf180mcu';
-export type ViewMode = 'canvas' | 'swimlanes' | 'crossbar';
+export type ViewMode = 'swimlanes' | 'crossbar';
 export type MosfetNotation = 'dot_nodot' | 'standard_schematic';
 export type AutoOrderMode = 'minimal_tension' | 'manual';
 
