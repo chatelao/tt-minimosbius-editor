@@ -1,23 +1,30 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { evaluateOrder, getActiveStageBlocks, solveMinimalTensionOrder } from '../core/auto-order';
+import { encodeConfigToHex } from '../core/bitstream';
 import { studioStore, type PresetName } from '../core/store';
 import { InventorySidebar } from './InventorySidebar';
+import { PrintSheet } from './PrintSheet';
 import { RightInspector } from './RightInspector';
 import { BusPopover, type PopoverTarget } from './views/BusPopover';
 import { CanvasView } from './views/CanvasView';
 import { CrossbarView } from './views/CrossbarView';
 import { SwimlanesView } from './views/SwimlanesView';
 
+const HEX_HASH_RE = /^#?(?:0x)?([0-9a-fA-F]{48})$/;
+
 export function AppShell() {
   const [state, setState] = useState(() => studioStore.getState());
   const [popover, setPopover] = useState<PopoverTarget | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
+  const [isPrinting, setIsPrinting] = useState(false);
   const [showLeft, setShowLeft] = useState(true);
   const [showRight, setShowRight] = useState(true);
   const [importText, setImportText] = useState('');
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const hashReadyRef = useRef(false);
 
   const announce = (msg: string) => {
     setToast(msg);
@@ -30,11 +37,55 @@ export function AppShell() {
     });
   }, []);
 
+  // Load shared design from URL hash on initial load and on manual hash changes
+  useEffect(() => {
+    const loadFromHash = (showToast: boolean) => {
+      const m = HEX_HASH_RE.exec(window.location.hash);
+      if (!m) return false;
+      const hashHex = m[1]!.toLowerCase();
+      const currentHex = (studioStore.getState().bitstream.hex_48 ?? encodeConfigToHex(studioStore.getState().config)).toLowerCase();
+      if (hashHex === currentHex) return false;
+      const res = studioStore.importHex(hashHex);
+      if (res.ok && showToast) {
+        announce('Loaded shared design from URL');
+      }
+      return res.ok;
+    };
+    loadFromHash(true);
+    hashReadyRef.current = true;
+    const onHashChange = () => loadFromHash(true);
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  // Keep URL hash synchronized with the current 48-char bitstream without polluting history
+  useEffect(() => {
+    if (!hashReadyRef.current) return;
+    const currentState = studioStore.getState();
+    const hex = (currentState.bitstream.hex_48 ?? encodeConfigToHex(currentState.config)).toLowerCase();
+    const targetHash = `#${hex}`;
+    if (window.location.hash.toLowerCase() !== targetHash) {
+      window.history.replaceState(null, '', targetHash);
+    }
+  }, [state.bitstream.hex_48, state.config]);
+
+  useEffect(() => {
+    const onBeforePrint = () => setIsPrinting(true);
+    const onAfterPrint = () => setIsPrinting(false);
+    window.addEventListener('beforeprint', onBeforePrint);
+    window.addEventListener('afterprint', onAfterPrint);
+    return () => {
+      window.removeEventListener('beforeprint', onBeforePrint);
+      window.removeEventListener('afterprint', onAfterPrint);
+    };
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (importOpen) setImportOpen(false);
         if (settingsOpen) setSettingsOpen(false);
+        if (printOpen) setPrintOpen(false);
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
@@ -54,7 +105,7 @@ export function AppShell() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [importOpen, settingsOpen]);
+  }, [importOpen, settingsOpen, printOpen]);
 
   const { config, drc, netlist, canUndo, canRedo } = state;
   const activeView = config.studio_ui.active_view;
@@ -96,6 +147,7 @@ export function AppShell() {
   };
 
   return (
+    <>
     <div class="studio-shell">
       <a href="#main-content" class="skip-link">
         Skip to schematic workspace
@@ -276,6 +328,9 @@ export function AppShell() {
           >
             Clear Matrix
           </button>
+          <button type="button" class="btn" onClick={() => setPrintOpen(true)}>
+            Print / PDF
+          </button>
           <button type="button" class="btn" onClick={() => setSettingsOpen(true)}>
             Settings
           </button>
@@ -378,11 +433,58 @@ export function AppShell() {
         </div>
       )}
 
+      {printOpen && (
+        <div class="modal-backdrop" onClick={() => setPrintOpen(false)}>
+          <div
+            class="print-preview-modal"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="One-Page Print Preview"
+          >
+            <div class="print-preview-toolbar">
+              <div>
+                <strong style={{ fontSize: '14px' }}>One-Page Print Mode (Landscape PDF)</strong>
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                  Tip: Choose “Save as PDF” and Landscape orientation with background graphics enabled.
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button
+                  type="button"
+                  class="btn btn-primary"
+                  onClick={() => window.print()}
+                >
+                  Save as PDF / Print
+                </button>
+                <button
+                  type="button"
+                  class="btn"
+                  aria-label="Close print preview"
+                  onClick={() => setPrintOpen(false)}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <div class="print-preview-body">
+              <PrintSheet state={state} />
+            </div>
+          </div>
+        </div>
+      )}
+
       {toast && (
         <div class="toast-banner" role="status" aria-live="polite">
           {toast}
         </div>
       )}
     </div>
+    {(printOpen || isPrinting) && (
+      <div class="print-only-root" aria-hidden="true">
+        <PrintSheet state={state} />
+      </div>
+    )}
+    </>
   );
 }

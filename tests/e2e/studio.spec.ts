@@ -230,4 +230,50 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     expect(errors).toHaveLength(0);
     await context.close();
   });
+
+  test('One-page print mode renders complete sheet and exports as a single landscape PDF page', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Print / PDF' }).click();
+
+    const dialog = page.getByRole('dialog', { name: 'One-Page Print Preview' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId('print-sheet-hex')).toContainText('4f0000007020000004000000000000000120080800844034');
+    await expect(dialog).toContainText('Active Silicon & Connections');
+    await expect(dialog).toContainText('5T-OTA');
+
+    await dialog.screenshot({ path: 'test-results/print-sheet-verify.png' });
+
+    const pdfBytes = await page.pdf({
+      path: 'test-results/mini555-one-page.pdf',
+      format: 'A4',
+      landscape: true,
+      printBackground: true,
+    });
+    const pdfText = pdfBytes.toString('latin1');
+    const pageCount = (pdfText.match(/\/Type\s*\/Page\b/g) ?? []).length;
+    expect(pageCount).toBe(1);
+
+    await page.getByRole('button', { name: 'Close print preview' }).click();
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test('URL anchor automatically tracks the 48-char bitstream and loads shared designs', async ({ page }) => {
+    await page.goto('/');
+    await expect(page).toHaveURL(/#4f0000007020000004000000000000000120080800844034$/);
+
+    // Changing a connection updates the URL hash automatically
+    await page.getByLabel('PMOS Left Gate Bus').selectOption('5A');
+    await expect(page).not.toHaveURL(/#4f0000007020000004000000000000000120080800844034$/);
+    await expect(page).toHaveURL(/#[0-9a-f]{48}$/);
+
+    // Loading a blank matrix updates hash to all zeros
+    await page.getByLabel('Load Template').selectOption('blank');
+    await expect(page).toHaveURL(/#0{48}$/);
+
+    // Navigating directly to a shared hash restores that exact design
+    await page.goto('/#4f0000007020000004000000000000000120080800844034');
+    await expect(page).toHaveURL(/#4f0000007020000004000000000000000120080800844034$/);
+    await expect(page.getByTestId('global-status-pill')).toContainText('DRC OK');
+    await expect(page.locator('[data-stage-id="ota_5t"]')).toBeVisible();
+  });
 });

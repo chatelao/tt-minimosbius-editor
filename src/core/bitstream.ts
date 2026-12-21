@@ -334,6 +334,38 @@ export function compileBitstream(cfg: MiniMosbiusConfig, drc: DrcReport): Compil
 }
 
 /**
+ * Encodes the current physical switch and sizing state into a 48-char hex string
+ * for non-flashing purposes such as shareable URL anchors.
+ */
+export function encodeConfigToHex(cfg: MiniMosbiusConfig): string {
+  const bits = new Uint8Array(192);
+  for (const sw of HARDWARE_MAP.mainSwitches) {
+    if (sw.bit_index !== null && isSwitchClosed(cfg, sw.id)) {
+      bits[sw.bit_index] = 1;
+    }
+  }
+  for (const sw of HARDWARE_MAP.otaSwitches) {
+    if (sw.bit_index !== null && isSwitchClosed(cfg, sw.id)) {
+      bits[sw.bit_index] = 1;
+    }
+  }
+  for (const sz of HARDWARE_MAP.sizingFields) {
+    const mult = getDeviceMult(cfg, sz.deviceId);
+    const activeBits = sz.activeBitsByMult[mult] ?? [];
+    for (const b of activeBits) {
+      bits[b] = 1;
+    }
+  }
+  let bitmask = 0n;
+  for (let i = 0; i < 192; i++) {
+    if (bits[i] === 1) {
+      bitmask |= 1n << BigInt(i);
+    }
+  }
+  return bitmask.toString(16).padStart(48, '0');
+}
+
+/**
  * Parses a 48-character hex bitstream (mosbius.html compatible) into a MiniMosbiusConfig.
  */
 export function parseHexToConfig(hex: string, template?: MiniMosbiusConfig): MiniMosbiusConfig {

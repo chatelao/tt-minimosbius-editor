@@ -183,7 +183,7 @@ export function CrossbarView({ state }: CrossbarViewProps) {
                     x2={bridged ? rightStart : centerX - 6}
                     y2={y}
                     stroke={getBusLineHex(row, 'A', bridged)}
-                    stroke-width={bridged ? 3.2 : 2}
+                    stroke-width={bridged ? 3.2 : 1.4}
                   />
                   {/* Side B horizontal line */}
                   <line
@@ -192,7 +192,7 @@ export function CrossbarView({ state }: CrossbarViewProps) {
                     x2={svgW - 42}
                     y2={y}
                     stroke={getBusLineHex(row, 'B', bridged)}
-                    stroke-width={bridged ? 3.2 : 2}
+                    stroke-width={bridged ? 3.2 : 2.6}
                   />
                   <text
                     x={svgW - 34}
@@ -323,7 +323,7 @@ export function CrossbarView({ state }: CrossbarViewProps) {
                     x2="180"
                     y2={y}
                     stroke={getBusLineHex(row, 'A', bridged)}
-                    stroke-width={bridged ? 3 : 2}
+                    stroke-width={bridged ? 3 : 1.4}
                   />
                   <line
                     x1="320"
@@ -331,7 +331,7 @@ export function CrossbarView({ state }: CrossbarViewProps) {
                     x2="454"
                     y2={y}
                     stroke={getBusLineHex(row, 'B', bridged)}
-                    stroke-width={bridged ? 3 : 2}
+                    stroke-width={bridged ? 3 : 2.6}
                   />
                   <text x="462" y={y + 4} font-size="10" font-weight="700" font-family="monospace" fill="#0f172a">
                     {bridged ? `${row}AB` : `${row}B`}
@@ -404,7 +404,7 @@ export function CrossbarView({ state }: CrossbarViewProps) {
             <div>• <strong>Gate (G):</strong> Dashed vertical line (high-Z), diff-pair/OTA restricted to rows 1–3.</div>
             <div>• <strong>Drain (D):</strong> Solid line with ↓ · <strong>Source (S):</strong> Bold line with ↓.</div>
             <div>• <strong>Current Source (I_SRC):</strong> Solid line with ↓↓.</div>
-            <div>• <strong>Split vs. Unified:</strong> Open bridge ○ = Light xA / Dark xB; Closed ● = Bold xAB.</div>
+            <div>• <strong>Split vs. Unified:</strong> Open bridge ○ = Slim light xA / Thick dark xB; Closed ● = Bold xAB.</div>
           </div>
         </div>
       </div>
