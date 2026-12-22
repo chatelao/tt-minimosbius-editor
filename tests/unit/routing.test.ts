@@ -255,6 +255,23 @@ describe('Double-Wire Prevention & Crossing Bridge Bumps', () => {
     expect(longHoriz.y1).toBeLessThan(92);
     expect(longHoriz.y1).toBeGreaterThan(56);
   });
+
+  it('emits semicircular hop arcs where horizontal signal wires cross static vertical drops', () => {
+    const cfg = createMini555Preset();
+    cfg.buses.center_bridges['2A_2B'].closed = false;
+    cfg.devices.ota_5t.right.gate = ['2B'];
+    const net = extractNetlist(cfg);
+    const anchors: PinAnchor[] = [
+      { id: 'pad.ua4', node: 'bus:2B', x: 196, y: 372, dir: 'right', bus: '2B', colIndex: 0 },
+      { id: 'ota_5t.right.gate', node: 'ota_5t.right.gate', x: 472, y: 248, dir: 'right', bus: '2B', colIndex: 1 },
+    ];
+    // Static vertical VGND drop centered at x=360 running from OTA tail (360) to VGND rail (432)
+    const staticVerticals = [{ x: 360, y1: 360, y2: 432 }];
+    const res = routeSignalWires(anchors, cfg, net, 398, [], staticVerticals);
+    const w2 = res.wires.find((w) => w.label === '2B')!;
+    expect(w2).toBeDefined();
+    expect(w2.pathD).toContain('A 6 6 0 0 1 366 398');
+  });
 });
 
 

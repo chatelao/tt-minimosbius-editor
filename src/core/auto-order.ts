@@ -58,6 +58,31 @@ export function getActiveStageBlocks(cfg: MiniMosbiusConfig, netlist: NetlistRes
     blocks.push({ id: 'ota_5t', label: '5T-OTA Comparator', nets: [...nets], ioBias: 0 });
   }
 
+  // Current sources (programmable mirrors) — placed before standalone FETs so
+  // left-side sources (mirp_a, mirn_a) naturally sit left of NMOS stages.
+  const mirDefs: ReadonlyArray<{
+    id: 'mirp_a' | 'mirp_b' | 'mirn_a' | 'mirn_b';
+    label: string;
+    ioBias: number;
+  }> = [
+    { id: 'mirp_a', label: 'I_SRC P (L)', ioBias: -1 },
+    { id: 'mirn_a', label: 'I_SRC N (L)', ioBias: -1 },
+    { id: 'mirp_b', label: 'I_SRC P (R)', ioBias: 1 },
+    { id: 'mirn_b', label: 'I_SRC N (R)', ioBias: 1 },
+  ];
+  for (const def of mirDefs) {
+    const mir = cfg.devices.current_sources[def.id];
+    if (placed[def.id] || mir.output.length > 0) {
+      const id = netOf(`${def.id}.output`);
+      blocks.push({
+        id: def.id,
+        label: def.label,
+        nets: id ? [id] : [],
+        ioBias: def.ioBias,
+      });
+    }
+  }
+
   // Check if pmos_left + nmos_left form a composite CMOS inverter
   const pl = cfg.devices.standalone_mosfets.pmos_left;
   const nl = cfg.devices.standalone_mosfets.nmos_left;
@@ -131,30 +156,6 @@ export function getActiveStageBlocks(cfg: MiniMosbiusConfig, netlist: NetlistRes
         if (id) nets.add(id);
       }
       blocks.push({ id: dpId, label: dpId === 'pmos_dp' ? 'PMOS Diff Pair' : 'NMOS Diff Pair', nets: [...nets], ioBias: 0 });
-    }
-  }
-
-  // Current sources (programmable mirrors)
-  const mirDefs: ReadonlyArray<{
-    id: 'mirp_a' | 'mirp_b' | 'mirn_a' | 'mirn_b';
-    label: string;
-    ioBias: number;
-  }> = [
-    { id: 'mirp_a', label: 'I_SRC P (L)', ioBias: -1 },
-    { id: 'mirn_a', label: 'I_SRC N (L)', ioBias: -1 },
-    { id: 'mirp_b', label: 'I_SRC P (R)', ioBias: 1 },
-    { id: 'mirn_b', label: 'I_SRC N (R)', ioBias: 1 },
-  ];
-  for (const def of mirDefs) {
-    const mir = cfg.devices.current_sources[def.id];
-    if (placed[def.id] || mir.output.length > 0) {
-      const id = netOf(`${def.id}.output`);
-      blocks.push({
-        id: def.id,
-        label: def.label,
-        nets: id ? [id] : [],
-        ioBias: def.ioBias,
-      });
     }
   }
 

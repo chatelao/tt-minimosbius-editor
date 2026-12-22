@@ -238,8 +238,39 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
   const showLeftInputBreadboard = !hasOffchipRc && (activeInputPads.length > 0 || usesIbias);
   const showRightBreadboard = activeOutputPads.length > 0;
   const leftOffset = showLeftInputBreadboard ? 1 : 0;
-  const rightColIdx = leftOffset + orderedIds.length;
-  const totalCols = leftOffset + orderedIds.length + (showRightBreadboard ? 1 : 0);
+
+  // Stack a PMOS current source (mirp_a / mirp_b) directly above an NMOS (nmos_left / nmos_right)
+  // in a single column whenever they share the exact same output/drain bus (classic active load).
+  interface StackedActiveLoad {
+    mirId: 'mirp_a' | 'mirp_b';
+    nmosStageId: 'nmos_left' | 'nmos_right' | 'discharge_nmos';
+    fetId: 'nmos_left' | 'nmos_right';
+  }
+  const stackedPairs = new Map<string, StackedActiveLoad>();
+  const absorbedNmosIds = new Set<string>();
+  const nmosCandidates: Array<{ stageId: 'nmos_left' | 'nmos_right' | 'discharge_nmos'; fetId: 'nmos_left' | 'nmos_right' }> = [
+    { stageId: 'nmos_left', fetId: 'nmos_left' },
+    { stageId: 'nmos_right', fetId: 'nmos_right' },
+    { stageId: 'discharge_nmos', fetId: 'nmos_right' },
+  ];
+  for (const mirId of ['mirp_a', 'mirp_b'] as const) {
+    if (!orderedIds.includes(mirId)) continue;
+    const mirOut = config.devices.current_sources[mirId].output[0];
+    if (!mirOut) continue;
+    for (const cand of nmosCandidates) {
+      if (!orderedIds.includes(cand.stageId) || absorbedNmosIds.has(cand.stageId)) continue;
+      const fetDrain = fets[cand.fetId].drain[0];
+      if (fetDrain === mirOut) {
+        stackedPairs.set(mirId, { mirId, nmosStageId: cand.stageId, fetId: cand.fetId });
+        absorbedNmosIds.add(cand.stageId);
+        break;
+      }
+    }
+  }
+  const renderIds = orderedIds.filter((sid) => !absorbedNmosIds.has(sid));
+
+  const rightColIdx = leftOffset + renderIds.length;
+  const totalCols = leftOffset + renderIds.length + (showRightBreadboard ? 1 : 0);
 
   const svgW = Math.max(940, totalCols * COL_W + 24);
   const anchors: PinAnchor[] = [];
@@ -248,7 +279,14 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
 
   // Map each stage id to its rendered column index (accounting for optional leftmost Inputs breadboard)
   const stageColMap = new Map<string, number>();
-  orderedIds.forEach((sid, idx) => stageColMap.set(sid, idx + leftOffset));
+  renderIds.forEach((sid, idx) => {
+    const col = idx + leftOffset;
+    stageColMap.set(sid, col);
+    const pair = stackedPairs.get(sid);
+    if (pair) {
+      stageColMap.set(pair.nmosStageId, col);
+    }
+  });
 
   const fetIdToStageId = (fetId: string): string => {
     if (fetId === 'nmos_right' && stageColMap.has('discharge_nmos')) return 'discharge_nmos';
@@ -306,7 +344,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
   };
 
   // Register pin anchors right on the outer edge of each box-mounted pill (1/4 out, 3/4 in)
-  orderedIds.forEach((id, rawIdx) => {
+  renderIds.forEach((id, rawIdx) => {
     const colIdx = rawIdx + leftOffset;
     const x0 = 12 + colIdx * COL_W;
     const cx = x0 + COL_W / 2;
@@ -470,21 +508,59 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
       });
       boxObstacles.push({ colIndex: colIdx, y1: 96, y2: 380 });
     } else if (id === 'mirp_a' || id === 'mirp_b' || id === 'mirn_a' || id === 'mirn_b') {
-      const mir = config.devices.current_sources[id];
-      const isPmos = id === 'mirp_a' || id === 'mirp_b';
-      const boxTop = isPmos ? 116 : 268;
-      const boxBot = isPmos ? 236 : 388;
-      anchors.push({
-        id: `${id}.output`,
-        node: `${id}.output`,
-        x: cx,
-        y: isPmos ? boxBot + PILL_H * 0.25 : boxTop - PILL_H * 0.25,
-        dir: isPmos ? 'bottom' : 'top',
-        bus: mir.output[0] ?? null,
-        colIndex: colIdx,
-      });
-      boxObstacles.push({ colIndex: colIdx, y1: boxTop, y2: boxBot });
-      ibiasTargets.push({ x: x0 + 26, y: isPmos ? 174 : 326 });
+      const pair = stackedPairs.get(id);
+      if (pair) {
+        const mir = config.devices.current_sources[pair.mirId];
+        const fet = fets[pair.fetId];
+        const boxLeft = x0 + 26;
+        const boxRight = x0 + COL_W - 26;
+        const sharedBus = fet.drain[0] ?? mir.output[0];
+        anchors.push({
+          id: `${pair.fetId}.gate`,
+          node: `${pair.fetId}.gate`,
+          x: edgeAnchorX(boxLeft, 'left', fet.gate[0]),
+          y: 326,
+          dir: 'left',
+          bus: fet.gate[0] ?? null,
+          colIndex: colIdx,
+        });
+        anchors.push({
+          id: `${pair.mirId}.output`,
+          node: `${pair.mirId}.output`,
+          x: edgeAnchorX(boxRight, 'right', sharedBus),
+          y: 250,
+          dir: 'right',
+          bus: mir.output[0] ?? null,
+          colIndex: colIdx,
+        });
+        anchors.push({
+          id: `${pair.fetId}.drain`,
+          node: `${pair.fetId}.drain`,
+          x: edgeAnchorX(boxRight, 'right', sharedBus),
+          y: 250,
+          dir: 'right',
+          bus: fet.drain[0] ?? null,
+          colIndex: colIdx,
+        });
+        boxObstacles.push({ colIndex: colIdx, y1: 114, y2: 388 });
+        ibiasTargets.push({ x: boxLeft, y: 174 });
+      } else {
+        const mir = config.devices.current_sources[id];
+        const isPmos = id === 'mirp_a' || id === 'mirp_b';
+        const boxTop = isPmos ? 116 : 268;
+        const boxBot = isPmos ? 236 : 388;
+        anchors.push({
+          id: `${id}.output`,
+          node: `${id}.output`,
+          x: cx,
+          y: isPmos ? boxBot + PILL_H * 0.25 : boxTop - PILL_H * 0.25,
+          dir: isPmos ? 'bottom' : 'top',
+          bus: mir.output[0] ?? null,
+          colIndex: colIdx,
+        });
+        boxObstacles.push({ colIndex: colIdx, y1: boxTop, y2: boxBot });
+        ibiasTargets.push({ x: x0 + 26, y: isPmos ? 174 : 326 });
+      }
     }
 
     if (id === 'ota_5t') {
@@ -520,11 +596,15 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
     // Placing top-track pads high and bottom-track pads low avoids crossing adjacent horizontal wires.
     const cols = [...matched.map((a) => a.colIndex), padColIdx];
     const isNonAdjacent = Math.max(...cols) - Math.min(...cols) > 1;
+    const isRightToRight =
+      padColIdx < Math.min(...matched.map((a) => a.colIndex)) &&
+      matched.some((a) => a.dir === 'right') &&
+      !matched.some((a) => a.dir === 'left');
     const isTopTrack =
       isNonAdjacent &&
       matched.some((a) => a.dir === 'top') &&
       !matched.some((a) => a.dir === 'bottom');
-    const isBottomTrack = isNonAdjacent && !isTopTrack;
+    const isBottomTrack = (isNonAdjacent && !isTopTrack) || isRightToRight;
     let candidate: number;
     if (isTopTrack) {
       candidate = PAD_MIN_Y;
@@ -605,24 +685,49 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
     });
   }
 
-  // Resolve input / dual-use pad Y positions for leftmost Off-Chip Inputs breadboard (when offchip_rc is not present)
+  // Resolve input / dual-use pad Y positions JOINTLY with fixed ua[0] (IBIAS) pad
+  // so ua[0] aligns cleanly opposite its bias entry while lower-track nets (e.g. 2B) sit below it.
   const resolvedInputPads: Array<{ ua: AnalogUaPin; bus: BusId; y: number; dualUse: boolean }> = [];
+  const showUa0Pad = usesIbias && (showLeftInputBreadboard || offchipRcColIdx >= 0);
+  let ua0PadX = 12 + 184;
+  let ua0Y = 334;
   if (showLeftInputBreadboard) {
     const x0 = 12; // col 0
-    resolvedInputPads.push(
-      ...spacePads(activeInputPads.map((p) => ({ ...p, y: suggestPadY(p.bus, p.y, 0) }))),
-    );
-    for (const p of resolvedInputPads) {
-      anchors.push({
-        id: `pad.${p.ua.replace(/[\[\]]/g, '')}`,
-        node: `bus:${p.bus}`,
-        x: x0 + 184,
-        y: p.y,
-        dir: 'right',
-        bus: p.bus,
-        colIndex: 0,
-      });
+    ua0PadX = x0 + 184;
+    const firstIbiasY = ibiasTargets.length > 0 ? Math.min(...ibiasTargets.map((t) => t.y)) : 334;
+    const combined: Array<
+      | { kind: 'bus'; ua: AnalogUaPin; bus: BusId; y: number; dualUse: boolean }
+      | { kind: 'ibias'; y: number }
+    > = activeInputPads.map((p) => ({
+      kind: 'bus' as const,
+      ua: p.ua,
+      bus: p.bus,
+      dualUse: p.dualUse,
+      y: suggestPadY(p.bus, p.y, 0),
+    }));
+    if (usesIbias) {
+      combined.push({ kind: 'ibias' as const, y: clampPadY(firstIbiasY) });
     }
+    const spaced = spacePads(combined);
+    for (const item of spaced) {
+      if (item.kind === 'ibias') {
+        ua0Y = item.y;
+      } else {
+        resolvedInputPads.push({ ua: item.ua, bus: item.bus, y: item.y, dualUse: item.dualUse });
+        anchors.push({
+          id: `pad.${item.ua.replace(/[\[\]]/g, '')}`,
+          node: `bus:${item.bus}`,
+          x: x0 + 184,
+          y: item.y,
+          dir: 'right',
+          bus: item.bus,
+          colIndex: 0,
+        });
+      }
+    }
+  } else if (offchipRcColIdx >= 0) {
+    ua0PadX = 12 + offchipRcColIdx * COL_W + 160;
+    ua0Y = 152;
   }
 
   // Resolve output pad Y positions (rightmost Off-Chip Breadboard) and enforce minimum vertical separation
@@ -654,24 +759,86 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
   const rightBoxBottom = resolvedOutputPads.reduce((acc, p) => Math.max(acc, p.y + 40), BREADBOARD_BOT);
   const breadboardHeight = Math.max(leftBoxBottom, rightBoxBottom) - BREADBOARD_TOP;
 
-  // Fixed ua[0] (IBIAS) pad position inside whichever leftmost breadboard is rendered (NO dropdown)
-  const showUa0Pad = usesIbias && (showLeftInputBreadboard || offchipRcColIdx >= 0);
-  let ua0PadX = 12 + 184;
-  let ua0Y = 334;
-  if (showLeftInputBreadboard) {
-    ua0PadX = 12 + 184;
-    if (resolvedInputPads.length > 0) {
-      const maxY = Math.max(...resolvedInputPads.map((p) => p.y));
-      ua0Y = maxY + PAD_MIN_GAP <= 376 ? maxY + PAD_MIN_GAP : Math.max(PAD_MIN_Y, Math.min(...resolvedInputPads.map((p) => p.y)) - PAD_MIN_GAP);
-    } else {
-      ua0Y = 334;
+  // Full-height "blocking border" for left and right Off-Chip Breadboard boxes spanning all stage elements
+  const stageTopY =
+    boxObstacles.length > 0 ? Math.min(...boxObstacles.map((o) => o.y1)) : BREADBOARD_TOP;
+  const stageBotY =
+    boxObstacles.length > 0 ? Math.max(...boxObstacles.map((o) => o.y2)) : 388;
+  const minPadTop = Math.min(
+    BREADBOARD_TOP,
+    ...resolvedInputPads.map((p) => p.y - 62),
+    ...resolvedOutputPads.map((p) => p.y - 62),
+    ...(showUa0Pad ? [ua0Y - 62] : []),
+  );
+  const maxPadBot = Math.max(
+    ...resolvedInputPads.map((p) => p.y + 34),
+    ...resolvedOutputPads.map((p) => p.y + 34),
+    ...(showUa0Pad ? [ua0Y + 34] : []),
+  );
+  const fullBoardTop = Math.max(RAIL_TOP_Y + 26, Math.min(stageTopY, minPadTop));
+  const fullBoardBot = Math.min(RAIL_BOT_Y - 14, Math.max(stageBotY, maxPadBot));
+  const fullBoardH = Math.max(96, fullBoardBot - fullBoardTop);
+
+  // Determine how IBIAS wires route (direct horizontal, direct inter-column step, or lower rail)
+  const ibiasOnly = showUa0Pad && ibiasTargets.length === 1 ? ibiasTargets[0]! : null;
+  const ibiasBlocked =
+    ibiasOnly !== null &&
+    boxObstacles.some((o) => {
+      const oLeft = 12 + o.colIndex * COL_W + 14;
+      const oRight = 12 + (o.colIndex + 1) * COL_W - 14;
+      const loY = Math.min(ua0Y, ibiasOnly.y);
+      const hiY = Math.max(ua0Y, ibiasOnly.y);
+      return oRight > ua0PadX + 4 && oLeft < ibiasOnly.x - 4 && hiY >= o.y1 && loY <= o.y2;
+    });
+  const ibiasDirectHoriz = ibiasOnly !== null && !ibiasBlocked && Math.abs(ibiasOnly.y - ua0Y) <= 2;
+  const ibiasDirectStep = ibiasOnly !== null && !ibiasBlocked && !ibiasDirectHoriz;
+
+  // Collect static vertical drops (VGND ties + IBIAS verticals) so signal wires emit hop arcs over them
+  const staticVerticals: Array<{ x: number; y1: number; y2: number }> = [];
+  renderIds.forEach((id, rawIdx) => {
+    const colIdx = rawIdx + leftOffset;
+    const x0 = 12 + colIdx * COL_W;
+    const cx = x0 + COL_W / 2;
+    if (id === 'offchip_rc') {
+      staticVerticals.push({ x: x0 + 78, y1: 324, y2: RAIL_BOT_Y });
+    } else if (id === 'ota_5t') {
+      staticVerticals.push({ x: cx, y1: 360, y2: RAIL_BOT_Y });
+    } else if (id === 'cmos_inverter' && fets.nmos_left.gnd_tie?.closed) {
+      staticVerticals.push({ x: cx + 8, y1: 352, y2: RAIL_BOT_Y });
+    } else if (id === 'nmos_left' || id === 'nmos_right' || id === 'discharge_nmos') {
+      const fetId = id === 'discharge_nmos' ? 'nmos_right' : id;
+      const fet = fets[fetId];
+      if (fet.gnd_tie?.closed) {
+        const facing = standaloneFacing.get(id) ?? 'left';
+        const sdX = facing === 'right' ? cx - 8 : cx + 8;
+        staticVerticals.push({ x: sdX, y1: 352, y2: RAIL_BOT_Y });
+      }
+    } else if (id === 'nmos_dp') {
+      staticVerticals.push({ x: cx, y1: 360, y2: RAIL_BOT_Y });
+    } else if (id === 'mirn_a' || id === 'mirn_b') {
+      staticVerticals.push({ x: cx, y1: 344, y2: RAIL_BOT_Y });
+    } else if (stackedPairs.has(id)) {
+      const pair = stackedPairs.get(id)!;
+      if (fets[pair.fetId].gnd_tie?.closed) {
+        staticVerticals.push({ x: cx, y1: 352, y2: RAIL_BOT_Y });
+      }
     }
-  } else if (offchipRcColIdx >= 0) {
-    ua0PadX = 12 + offchipRcColIdx * COL_W + 160;
-    ua0Y = 152;
+  });
+  if (showUa0Pad && ibiasTargets.length > 0 && !ibiasDirectHoriz) {
+    if (ibiasDirectStep && ibiasOnly) {
+      const midX = Math.round((ua0PadX + ibiasOnly.x) / 2);
+      staticVerticals.push({ x: midX, y1: Math.min(ua0Y, ibiasOnly.y), y2: Math.max(ua0Y, ibiasOnly.y) });
+    } else {
+      const railY = 420;
+      const srcLeadX = ua0PadX + 10;
+      staticVerticals.push({ x: srcLeadX, y1: Math.min(ua0Y, railY), y2: Math.max(ua0Y, railY) });
+      for (const t of ibiasTargets) {
+        staticVerticals.push({ x: t.x - 10, y1: Math.min(t.y, railY), y2: Math.max(t.y, railY) });
+      }
+    }
   }
 
-  const routed = routeSignalWires(anchors, config, netlist, 398, boxObstacles);
+  const routed = routeSignalWires(anchors, config, netlist, 398, boxObstacles, staticVerticals);
 
   /**
    * Compact inline port dropdown pill straddling a module box border:
@@ -854,10 +1021,12 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
             </text>
           </g>
         )}
-        {orderedIds.map((id, rawIdx) => {
+        {renderIds.map((id, rawIdx) => {
           const idx = rawIdx + leftOffset;
           const x0 = 12 + idx * COL_W;
           const b = blockMap.get(id)!;
+          const pair = stackedPairs.get(id);
+          const headerLabel = pair ? `Active Load (${pair.mirId} / ${pair.fetId})` : b.label;
           return (
             <g key={id} data-stage-id={id}>
               <rect
@@ -879,7 +1048,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                 font-weight="700"
                 fill="#334155"
               >
-                ⋮⋮ {idx + 1}. {b.label}
+                ⋮⋮ {idx + 1}. {headerLabel}
               </text>
             </g>
           );
@@ -973,15 +1142,8 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
         {/* 3. Stage Symbols & Vertical Rail Drops (drawn before wires so wires are never hidden behind white card fills) */}
         {showLeftInputBreadboard && (() => {
           const x0 = 12; // col 0
-          const allYs = [
-            ...resolvedInputPads.map((p) => p.y),
-            ...(showUa0Pad ? [ua0Y] : []),
-          ];
-          const minPadY = Math.min(...allYs);
-          const maxPadY = Math.max(...allYs);
-          const boxTop = Math.max(BREADBOARD_TOP, minPadY - 62);
-          const boxBot = Math.min(RAIL_BOT_Y - 14, maxPadY + 34);
-          const boxH = Math.max(96, boxBot - boxTop);
+          const boxTop = fullBoardTop;
+          const boxH = fullBoardH;
           return (
             <g>
               <rect
@@ -1078,7 +1240,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
             </g>
           );
         })()}
-        {orderedIds.map((id, rawIdx) => {
+        {renderIds.map((id, rawIdx) => {
           const idx = rawIdx + leftOffset;
           const x0 = 12 + idx * COL_W;
           const cx = x0 + COL_W / 2;
@@ -1876,6 +2038,168 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
           }
 
           if (id === 'mirp_a' || id === 'mirp_b' || id === 'mirn_a' || id === 'mirn_b') {
+            const pair = stackedPairs.get(id);
+            if (pair) {
+              const mir = config.devices.current_sources[pair.mirId];
+              const fet = fets[pair.fetId];
+              const boxLeft = x0 + 26;
+              const boxRight = x0 + COL_W - 26;
+              const sharedBus = fet.drain[0] ?? mir.output[0];
+              const sharedColor = sharedBus
+                ? getBusLineHex(
+                    getRowFromBus(sharedBus),
+                    sharedBus.endsWith('A') ? 'A' : 'B',
+                    true,
+                  )
+                : '#64748b';
+              return (
+                <g key={id} data-current-source={pair.mirId} data-active-load={`${pair.mirId}+${pair.fetId}`}>
+                  {/* Outer Active-Load module frame (same footprint as CMOS Inverter) */}
+                  <rect
+                    x={boxLeft}
+                    y={114}
+                    width={COL_W - 52}
+                    height={274}
+                    rx="9"
+                    fill="#ffffff"
+                    stroke="#cbd5e1"
+                    stroke-width="1.3"
+                  />
+
+                  {/* Top inner box: PMOS Current Source */}
+                  <rect x={boxLeft + 4} y={118} width={COL_W - 60} height={112} rx="6" fill="#fff" stroke="#fecaca" stroke-width="1.1" />
+                  <line x1={cx} y1={RAIL_TOP_Y} x2={cx} y2={156} stroke="#dc2626" stroke-width="2" />
+                  <rect x={cx - 60} y={123} width="120" height="16" rx="4" fill="#ffffff" />
+                  <text x={cx} y={135} text-anchor="middle" font-size="9.5" font-weight="700" fill="#334155">
+                    I_SRC P [{pair.mirId}]
+                  </text>
+                  <foreignObject x={x0 + COL_W - 52} y={121} width="20" height="20">
+                    <button
+                      type="button"
+                      aria-label={`Remove ${pair.mirId} from schematic`}
+                      title={`Remove ${pair.mirId}`}
+                      onClick={() => studioStore.removeDevice(pair.mirId)}
+                      style={{
+                        width: '17px',
+                        height: '17px',
+                        borderRadius: '999px',
+                        border: '1px solid #fca5a5',
+                        background: '#fef2f2',
+                        color: '#991b1b',
+                        fontSize: '10px',
+                        lineHeight: '15px',
+                        fontWeight: 700,
+                        padding: 0,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ×
+                    </button>
+                  </foreignObject>
+                  <circle cx={cx} cy={174} r="16" fill="#fef2f2" stroke="#334155" stroke-width="2" />
+                  <line x1={cx} y1={165} x2={cx} y2={181} stroke="#334155" stroke-width="1.8" />
+                  <polyline
+                    points={`${cx - 5},176 ${cx},182 ${cx + 5},176`}
+                    fill="none"
+                    stroke="#334155"
+                    stroke-width="1.8"
+                    stroke-linejoin="round"
+                  />
+                  {/* Hardwired IBIAS stub flush to outer boxLeft */}
+                  <line x1={boxLeft} y1={174} x2={cx - 16} y2={174} stroke="#64748b" stroke-width="1.6" stroke-dasharray="4 3" />
+                  <circle cx={boxLeft} cy={174} r="2.8" fill="#475569" />
+                  <text x={cx - 82} y={169} font-size="8" font-family="monospace" font-weight="700" fill="#334155">
+                    IBIAS
+                  </text>
+                  <text x={cx - 82} y={185} font-size="7.2" font-family="monospace" fill="#64748b">
+                    ua[0] · {pcb('ua[0]')}
+                  </text>
+                  <InlineWidthBadge
+                    x={cx + 22}
+                    y={174}
+                    mult={mir.mult}
+                    legalMults={[1, 2, 3, 4]}
+                    label={pair.mirId}
+                    onChange={(m) => studioStore.setDeviceMult(pair.mirId, m)}
+                  />
+
+                  {/* Shared center vertical current path (I_SRC -> dot -> NMOS drain) */}
+                  <line x1={cx} y1={190} x2={cx} y2={300} stroke="#334155" stroke-width="2" />
+                  <circle cx={cx} cy={250} r="3.5" fill={sharedColor} />
+                  <line x1={cx} y1={250} x2={boxRight} y2={250} stroke={sharedColor} stroke-width="2.2" />
+
+                  {/* Bottom inner box: NMOS (centered at cx - 8 so its D/S rail aligns straight at cx) */}
+                  <rect x={boxLeft + 4} y={272} width={COL_W - 60} height={112} rx="6" fill="#fff" stroke="#e2e8f0" stroke-width="1.1" />
+                  <text x={cx} y={289} text-anchor="middle" font-size="9.5" font-weight="700" fill="#334155">
+                    NMOS [{pair.fetId}]
+                  </text>
+                  <foreignObject x={x0 + COL_W - 52} y={275} width="20" height="20">
+                    <button
+                      type="button"
+                      aria-label={`Remove ${pair.fetId} from schematic`}
+                      title={`Remove ${pair.fetId}`}
+                      onClick={() => studioStore.removeDevice(pair.fetId)}
+                      style={{
+                        width: '17px',
+                        height: '17px',
+                        borderRadius: '999px',
+                        border: '1px solid #fca5a5',
+                        background: '#fef2f2',
+                        color: '#991b1b',
+                        fontSize: '10px',
+                        lineHeight: '15px',
+                        fontWeight: 700,
+                        padding: 0,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ×
+                    </button>
+                  </foreignObject>
+                  <InlineMosfet cx={cx - 8} cy={326} polarity="nmos" />
+                  <line x1={boxLeft} y1={326} x2={cx - 36} y2={326} stroke="#334155" stroke-width="1.8" />
+                  {fet.gnd_tie?.closed && (
+                    <line x1={cx} y1={352} x2={cx} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
+                  )}
+                  <InlineWidthBadge
+                    x={cx + 22}
+                    y={326}
+                    mult={fet.mult}
+                    legalMults={[1, 2, 3, 4]}
+                    label={pair.fetId}
+                    onChange={(m) => studioStore.setDeviceMult(pair.fetId, m)}
+                  />
+
+                  {/* Port dropdowns straddling outer frame edges (1/4 outside, 3/4 inside) */}
+                  {(() => {
+                    pillNodes.push(
+                      renderWirePillDropdown({
+                        x: boxLeft,
+                        y: 326,
+                        deviceId: pair.fetId,
+                        terminal: 'gate',
+                        terminalNode: `${pair.fetId}.gate`,
+                        currentBus: fet.gate[0],
+                        ariaLabel: `${pair.fetId} Gate Bus`,
+                        edge: 'left',
+                      }),
+                      renderWirePillDropdown({
+                        x: boxRight,
+                        y: 250,
+                        deviceId: pair.fetId,
+                        terminal: 'drain',
+                        terminalNode: `${pair.fetId}.drain`,
+                        currentBus: sharedBus,
+                        ariaLabel: `${pair.fetId} Drain Bus`,
+                        edge: 'right',
+                      }),
+                    );
+                    return null;
+                  })()}
+                </g>
+              );
+            }
+
             const mir = config.devices.current_sources[id];
             const isPmos = id === 'mirp_a' || id === 'mirp_b';
             const cy = isPmos ? 174 : 326;
@@ -2010,11 +2334,8 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
         {/* Rightmost Off-Chip Breadboard (Outputs) box for active ua[3..5] pads */}
         {showRightBreadboard && (() => {
           const x0 = 12 + rightColIdx * COL_W;
-          const minPadY = Math.min(...resolvedOutputPads.map((p) => p.y));
-          const maxPadY = Math.max(...resolvedOutputPads.map((p) => p.y));
-          const boxTop = Math.max(BREADBOARD_TOP, minPadY - 62);
-          const boxBot = Math.min(RAIL_BOT_Y - 14, maxPadY + 34);
-          const boxH = Math.max(96, boxBot - boxTop);
+          const boxTop = fullBoardTop;
+          const boxH = fullBoardH;
           return (
             <g>
               <rect
@@ -2077,6 +2398,38 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
 
         {/* Dedicated hardwired IBIAS (ua[0]) wire from leftmost breadboard pad to all bias tails/current sources */}
         {showUa0Pad && ibiasTargets.length > 0 && (() => {
+          if (ibiasDirectHoriz && ibiasOnly) {
+            return (
+              <g data-testid="ibias-wires-layer" pointer-events="none">
+                <line
+                  x1={ua0PadX}
+                  y1={ua0Y}
+                  x2={ibiasOnly.x}
+                  y2={ibiasOnly.y}
+                  stroke="#64748b"
+                  stroke-width="1.5"
+                  stroke-dasharray="5 3"
+                  stroke-linecap="round"
+                />
+              </g>
+            );
+          }
+          if (ibiasDirectStep && ibiasOnly) {
+            const midX = Math.round((ua0PadX + ibiasOnly.x) / 2);
+            return (
+              <g data-testid="ibias-wires-layer" pointer-events="none">
+                <path
+                  d={`M ${ua0PadX} ${ua0Y} L ${midX} ${ua0Y} L ${midX} ${ibiasOnly.y} L ${ibiasOnly.x} ${ibiasOnly.y}`}
+                  fill="none"
+                  stroke="#64748b"
+                  stroke-width="1.5"
+                  stroke-dasharray="5 3"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </g>
+            );
+          }
           const railY = 420; // Cleanly above VGND (432) and below all stage boxes (<=388)
           const srcLeadX = ua0PadX + 10;
           const taps = ibiasTargets.map((t) => ({ tx: t.x - 10, x: t.x, y: t.y }));

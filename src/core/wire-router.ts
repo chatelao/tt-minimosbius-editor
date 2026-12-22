@@ -52,6 +52,7 @@ export function routeSignalWires(
   netlist: NetlistResult,
   baseTrackY = 390,
   obstacles: BoxObstacle[] = [],
+  extraVerticals: Array<{ x: number; y1: number; y2: number }> = [],
 ): WireRouteResult {
   // Group anchors by netId (ignoring unconnected single-anchor nets)
   const byNet = new Map<string, PinAnchor[]>();
@@ -501,6 +502,23 @@ export function routeSignalWires(
         });
       });
     }
+  }
+
+  // Also emit bump hops where horizontal signal wires cross static vertical lines (e.g. VGND drops, IBIAS rails)
+  if (extraVerticals.length > 0) {
+    wires.forEach((wa, i) => {
+      wa.segments.forEach((sa, sia) => {
+        if (Math.abs(sa.y1 - sa.y2) >= 0.5) return;
+        const y = sa.y1;
+        for (const ev of extraVerticals) {
+          const inX = ev.x > Math.min(sa.x1, sa.x2) + 2 && ev.x < Math.max(sa.x1, sa.x2) - 2;
+          const inY = y > Math.min(ev.y1, ev.y2) + 2 && y < Math.max(ev.y1, ev.y2) - 2;
+          if (inX && inY) {
+            recordBump(i, sia, ev.x);
+          }
+        }
+      });
+    });
   }
 
   // Build final SVG pathD for each wire, inserting smooth upward semicircular hop arcs at crossings
