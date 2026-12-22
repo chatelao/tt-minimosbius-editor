@@ -142,6 +142,8 @@ export function extractNetlist(cfg: MiniMosbiusConfig): NetlistResult {
     ensure(`${id}.left.drain`);
     ensure(`${id}.right.drain`);
     ensure(`${id}.itail`);
+    ensure(`${id}.tail.gate`);
+    connect(`${id}.tail.gate`, 'IBIAS', `hardwired.${id}_tail`, 'ua[0] (ibias)');
     for (const b of dp.left.gate) connect(`${id}.left.gate`, `bus:${b}`, `${id}.G_L.${b}`, `${id}.G_L↔${b}`);
     for (const b of dp.right.gate) connect(`${id}.right.gate`, `bus:${b}`, `${id}.G_R.${b}`, `${id}.G_R↔${b}`);
     for (const b of dp.left.drain) connect(`${id}.left.drain`, `bus:${b}`, `${id}.D_L.${b}`, `${id}.D_L↔${b}`);

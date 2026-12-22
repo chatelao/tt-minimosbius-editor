@@ -31,6 +31,12 @@ export interface WireCrossing {
   netB: string;
 }
 
+export interface BoxObstacle {
+  colIndex: number;
+  y1: number;
+  y2: number;
+}
+
 export interface WireRouteResult {
   wires: RoutedWire[];
   crossings: WireCrossing[];
@@ -45,6 +51,7 @@ export function routeSignalWires(
   cfg: MiniMosbiusConfig,
   netlist: NetlistResult,
   baseTrackY = 390,
+  obstacles: BoxObstacle[] = [],
 ): WireRouteResult {
   // Group anchors by netId (ignoring unconnected single-anchor nets)
   const byNet = new Map<string, PinAnchor[]>();
@@ -241,15 +248,30 @@ export function routeSignalWires(
       const hasBottomPin = sorted.some((a) => a.dir === 'bottom');
       const useTopTrack = hasTopPin && !hasBottomPin;
 
+      const hitsIntermediateBox = (y: number): boolean =>
+        obstacles.some(
+          (obs) =>
+            obs.colIndex > minCol &&
+            obs.colIndex < maxCol &&
+            y >= obs.y1 - 4 &&
+            y <= obs.y2 + 4,
+        );
+
       let yTrack: number;
       if (useTopTrack) {
         const horizYs = sorted.filter((a) => a.dir === 'left' || a.dir === 'right').map((a) => a.y);
         const minTopY = Math.min(...sorted.filter((a) => a.dir === 'top').map((a) => a.y));
         const minHorizY = horizYs.length > 0 ? Math.min(...horizYs) : Infinity;
-        yTrack =
+        const preferredY =
           minHorizY < minTopY - 20
             ? Math.max(82, minHorizY - (topTrackSlot % 4) * 14)
             : Math.max(82, minTopY - 36 - (topTrackSlot % 4) * 14);
+        if (hitsIntermediateBox(preferredY)) {
+          // Clear tall intermediate boxes (e.g. Diff Pairs / 5T-OTA spanning y=96..380) via top highway
+          yTrack = 76 - (topTrackSlot % 2) * 10;
+        } else {
+          yTrack = preferredY;
+        }
         topTrackSlot++;
       } else {
         yTrack = baseTrackY + (trackSlot % 5) * 14;

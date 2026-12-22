@@ -232,6 +232,29 @@ describe('Double-Wire Prevention & Crossing Bridge Bumps', () => {
     expect(vertXs).toContain(212);
     expect(vertXs).toContain(488);
   });
+
+  it('lifts upper-channel track above tall intermediate BoxObstacles so wires never cut through diff pairs', () => {
+    const cfg = createMini555Preset();
+    cfg.buses.center_bridges['6A_6B'].closed = true;
+    cfg.devices.standalone_mosfets.nmos_left.drain = ['6A'];
+    cfg.devices.standalone_mosfets.nmos_right.drain = ['6B'];
+    const net = extractNetlist(cfg);
+    const anchors: PinAnchor[] = [
+      { id: 'nmos_left.drain', node: 'nmos_left.drain', x: 340, y: 263, dir: 'top', bus: '6A', colIndex: 1 },
+      { id: 'nmos_right.drain', node: 'nmos_right.drain', x: 1020, y: 263, dir: 'top', bus: '6B', colIndex: 4 },
+    ];
+    const obstacles = [
+      { colIndex: 2, y1: 96, y2: 380 }, // PMOS Diff Pair
+      { colIndex: 3, y1: 96, y2: 380 }, // NMOS Diff Pair
+    ];
+    const res = routeSignalWires(anchors, cfg, net, 398, obstacles);
+    const w6 = res.wires.find((w) => w.label === '6AB')!;
+    expect(w6).toBeDefined();
+    const longHoriz = w6.segments.find((s) => Math.abs(s.y1 - s.y2) < 0.5 && Math.abs(s.x2 - s.x1) > 200)!;
+    // Must clear above y=96 (top highway y <= 86)
+    expect(longHoriz.y1).toBeLessThan(92);
+    expect(longHoriz.y1).toBeGreaterThan(56);
+  });
 });
 
 
