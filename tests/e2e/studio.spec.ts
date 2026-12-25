@@ -45,10 +45,13 @@ test.describe('Mini-MOSbius Studio E2E', () => {
 
   test('loads Mini-555 preset and verifies stages, inventory, hex, and Crossbar', async ({ page }) => {
     await page.goto('/');
+    await expect(page.getByLabel('Load Template')).toHaveValue('mini555');
     await page.getByLabel('Load Template').selectOption('blank');
+    await expect(page.getByLabel('Load Template')).toHaveValue('blank');
     await expect(page.getByTestId('global-status-pill')).toContainText('DRC OK');
 
     await page.getByLabel('Load Template').selectOption('mini555');
+    await expect(page.getByLabel('Load Template')).toHaveValue('mini555');
     await expect(page.getByTestId('global-status-pill')).toContainText('DRC OK');
 
     // Verify Swimlanes stages & hardwired 5T-OTA tail
@@ -280,9 +283,31 @@ test.describe('Mini-MOSbius Studio E2E', () => {
   test('Auto-flips PMOS Current Mirror gates inward and places drain pills at D', async ({ page }) => {
     await page.goto('/');
     await page.getByLabel('Load Template').selectOption('tt_pmos_mirror_1_1');
+    await expect(page.getByLabel('Load Template')).toHaveValue('tt_pmos_mirror_1_1');
     await expect(page.getByTestId('global-status-pill')).toContainText('DRC OK');
     await expect(page.locator('[data-stage-id="pmos_left"]')).toBeVisible();
     await expect(page.locator('[data-stage-id="pmos_right"]')).toBeVisible();
     await page.locator('.workspace-main').screenshot({ path: 'test-results/pmos-mirror-verify.png' });
+  });
+
+  test('Shows the last selected circuit in the Load Template dropdown', async ({ page }) => {
+    await page.goto('/');
+    const templateSelect = page.getByLabel('Load Template');
+    await expect(templateSelect).toHaveValue('mini555');
+
+    // Selecting a lab bitstream example retains it in the dropdown
+    await templateSelect.selectOption('hex:lab2_nmos_mirror');
+    await expect(templateSelect).toHaveValue('hex:lab2_nmos_mirror');
+
+    // Selecting a two-transistor preset retains it even after a manual edit
+    await templateSelect.selectOption('cmos_inverter');
+    await expect(templateSelect).toHaveValue('cmos_inverter');
+    await page.getByLabel('PMOS Left Gate Bus').selectOption('5A');
+    await expect(templateSelect).toHaveValue('cmos_inverter');
+
+    // Clear Matrix switches the dropdown to Blank Matrix
+    page.once('dialog', (d) => d.accept());
+    await page.getByRole('button', { name: 'Clear Matrix' }).click();
+    await expect(templateSelect).toHaveValue('blank');
   });
 });

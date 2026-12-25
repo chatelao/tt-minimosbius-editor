@@ -3,7 +3,14 @@ import { evaluateOrder, getActiveStageBlocks, solveMinimalTensionOrder } from '.
 import { encodeConfigToHex } from '../core/bitstream';
 import { studioStore, type PresetName } from '../core/store';
 import { BITSTREAM_EXAMPLES, BITSTREAM_EXAMPLE_GROUPS } from '../hardware/bitstream-examples';
-import { TWO_TRANSISTOR_PRESETS } from '../hardware/presets';
+import {
+  createBlankConfig,
+  createCmosInverterPreset,
+  createMini555Preset,
+  createMini555WarningDemoPreset,
+  createTwoTransistorPreset,
+  TWO_TRANSISTOR_PRESETS,
+} from '../hardware/presets';
 import { InventorySidebar } from './InventorySidebar';
 import { PrintSheet } from './PrintSheet';
 import { RightInspector } from './RightInspector';
@@ -12,8 +19,34 @@ import { SwimlanesView } from './views/SwimlanesView';
 
 const HEX_HASH_RE = /^#?(?:0x)?([0-9a-fA-F]{48})$/;
 
+let templateHexIndex: Map<string, string> | null = null;
+
+function matchTemplateByHex(hex: string): string {
+  if (!templateHexIndex) {
+    templateHexIndex = new Map<string, string>();
+    const register = (value: string, templateHex: string) => {
+      const normalized = templateHex.toLowerCase();
+      if (!templateHexIndex!.has(normalized)) {
+        templateHexIndex!.set(normalized, value);
+      }
+    };
+    register('mini555', encodeConfigToHex(createMini555Preset()));
+    register('mini555_warning', encodeConfigToHex(createMini555WarningDemoPreset()));
+    register('cmos_inverter', encodeConfigToHex(createCmosInverterPreset()));
+    register('blank', encodeConfigToHex(createBlankConfig()));
+    for (const ex of BITSTREAM_EXAMPLES) {
+      register(`hex:${ex.id}`, ex.hex);
+    }
+    for (const p of TWO_TRANSISTOR_PRESETS) {
+      register(p.id, encodeConfigToHex(createTwoTransistorPreset(p.id)));
+    }
+  }
+  return templateHexIndex.get(hex.toLowerCase()) ?? '';
+}
+
 export function AppShell() {
   const [state, setState] = useState(() => studioStore.getState());
+  const [selectedTemplate, setSelectedTemplate] = useState<string>('mini555');
   const [importOpen, setImportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
@@ -43,10 +76,16 @@ export function AppShell() {
       if (!m) return false;
       const hashHex = m[1]!.toLowerCase();
       const currentHex = (studioStore.getState().bitstream.hex_48 ?? encodeConfigToHex(studioStore.getState().config)).toLowerCase();
-      if (hashHex === currentHex) return false;
+      if (hashHex === currentHex) {
+        setSelectedTemplate(matchTemplateByHex(hashHex));
+        return false;
+      }
       const res = studioStore.importHex(hashHex);
-      if (res.ok && showToast) {
-        announce('Loaded shared design from URL');
+      if (res.ok) {
+        setSelectedTemplate(matchTemplateByHex(hashHex));
+        if (showToast) {
+          announce('Loaded shared design from URL');
+        }
       }
       return res.ok;
     };
@@ -127,6 +166,8 @@ export function AppShell() {
         setImportErrors([res.error ?? 'Invalid hex bitstream']);
         return;
       }
+      const hex = studioStore.getState().bitstream.hex_48 ?? encodeConfigToHex(studioStore.getState().config);
+      setSelectedTemplate(matchTemplateByHex(hex));
       setImportErrors([]);
       setImportOpen(false);
       setImportText('');
@@ -139,6 +180,8 @@ export function AppShell() {
       setImportErrors(res.errors);
       return;
     }
+    const hex = studioStore.getState().bitstream.hex_48 ?? encodeConfigToHex(studioStore.getState().config);
+    setSelectedTemplate(matchTemplateByHex(hex));
     setImportErrors([]);
     setImportOpen(false);
     setImportText('');
@@ -286,7 +329,7 @@ export function AppShell() {
           <select
             aria-label="Load Template"
             class="btn"
-            value=""
+            value={selectedTemplate}
             onChange={(e) => {
               const v = (e.currentTarget as HTMLSelectElement).value;
               if (v.startsWith('hex:')) {
@@ -295,6 +338,7 @@ export function AppShell() {
                 if (ex) {
                   const res = studioStore.loadHexPreset(ex.hex);
                   if (res.ok) {
+                    setSelectedTemplate(v);
                     announce(`Loaded lab: ${ex.label}`);
                   } else {
                     announce(`Failed to load lab: ${res.error ?? 'invalid bitstream'}`);
@@ -302,12 +346,12 @@ export function AppShell() {
                 }
               } else if (v) {
                 studioStore.loadPreset(v as PresetName);
+                setSelectedTemplate(v);
                 announce(`Loaded template: ${v}`);
               }
-              (e.currentTarget as HTMLSelectElement).value = '';
             }}
           >
-            <option value="">Templates ▾</option>
+            <option value="" disabled>Templates ▾</option>
             <optgroup label="Core & Utility">
               <option value="mini555">Mini-555 Oscillator (DRC OK)</option>
               <option value="mini555_warning">Mini-555 (DRC Warning Demo)</option>
@@ -341,6 +385,7 @@ export function AppShell() {
             onClick={() => {
               if (window.confirm('Clear all 170 matrix switches and reset sizing to defaults?')) {
                 studioStore.clearMatrix();
+                setSelectedTemplate('blank');
                 announce('Cleared matrix');
               }
             }}
