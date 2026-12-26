@@ -1,6 +1,6 @@
 import type { JSX } from 'preact';
 import { getActiveStageBlocks } from '../../core/auto-order';
-import { routeSignalWires, type BoxObstacle, type PinAnchor } from '../../core/wire-router';
+import { buildHoppedHorizontalPath, routeSignalWires, type BoxObstacle, type PinAnchor } from '../../core/wire-router';
 import type { BusId } from '../../core/types';
 import { studioStore, type StudioDerivedState } from '../../core/store';
 import { getPcbPinLabel, getLegalBusesForTerminal, type AnalogUaPin } from '../../hardware/hardware-map';
@@ -295,51 +295,104 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
   };
 
   // Determine optimal facing ('left' | 'right') for standalone FETs so gates face their connected net partner
-  // (checking both peer devices AND leftmost/rightmost Off-Chip Breadboard pads).
+  // (checking both peer devices AND leftmost/rightmost Off-Chip Breadboard pads, with drain tie-breaker).
   const standaloneFacing = new Map<string, 'left' | 'right'>();
-  const resolveFetFacing = (fetId: string, colIdx: number): 'left' | 'right' => {
-    const netId = netlist.nodeToNet[`${fetId}.gate`];
-    const net = netId ? netlist.nets[netId] : undefined;
-    if (!net) return 'left';
+  const netDirection = (netId: string | undefined, selfDevId: string, colIdx: number) => {
     let hasLeft = false;
     let hasRight = false;
+    let sumCol = 0;
+    let count = 0;
+    if (!netId) return { hasLeft, hasRight, avgCol: colIdx };
+    const net = netlist.nets[netId];
+    if (!net) return { hasLeft, hasRight, avgCol: colIdx };
     for (const term of net.terminals) {
       const otherDev = term.split('.')[0]!;
-      if (otherDev === fetId) continue;
+      if (otherDev === selfDevId) continue;
       const otherStage = fetIdToStageId(otherDev);
       const otherCol = stageColMap.get(otherStage);
       if (otherCol === undefined || otherCol === colIdx) continue;
       if (otherCol < colIdx) hasLeft = true;
       if (otherCol > colIdx) hasRight = true;
+      sumCol += otherCol;
+      count++;
     }
-    // Check breadboard pads sharing this net
     for (const p of activeInputPads) {
       if (netlist.nodeToNet[`bus:${p.bus}`] === netId) {
         hasLeft = true;
+        sumCol += 0;
+        count++;
       }
     }
     if (hasOffchipRc) {
       const rcCol = stageColMap.get('offchip_rc');
-      if (rcCol !== undefined) {
-        if (netlist.nodeToNet['bus:1A'] === netId || netlist.nodeToNet['bus:3A'] === netId) {
-          if (rcCol < colIdx) hasLeft = true;
-          if (rcCol > colIdx) hasRight = true;
-        }
+      if (rcCol !== undefined && (netlist.nodeToNet['bus:1A'] === netId || netlist.nodeToNet['bus:3A'] === netId)) {
+        if (rcCol < colIdx) hasLeft = true;
+        if (rcCol > colIdx) hasRight = true;
+        sumCol += rcCol;
+        count++;
       }
     }
     for (const p of activeOutputPads) {
       if (netlist.nodeToNet[`bus:${p.bus}`] === netId) {
         hasRight = true;
+        sumCol += rightColIdx;
+        count++;
       }
     }
-    if (hasRight && !hasLeft) return 'right';
+    return { hasLeft, hasRight, avgCol: count > 0 ? sumCol / count : colIdx };
+  };
+
+  const resolveFetFacing = (fetId: string, colIdx: number): 'left' | 'right' => {
+    const gateDir = netDirection(netlist.nodeToNet[`${fetId}.gate`], fetId, colIdx);
+    if (gateDir.hasRight && !gateDir.hasLeft) return 'right';
+    if (gateDir.hasLeft && !gateDir.hasRight) return 'left';
+    const drainDir = netDirection(netlist.nodeToNet[`${fetId}.drain`], fetId, colIdx);
+    if (drainDir.hasRight && !drainDir.hasLeft) return 'right';
     return 'left';
   };
 
-  // Compute outer attachment coordinate for a pill straddling a box edge (1/4 outside, 3/4 inside)
+  // Auto-flip multi-FET stages (cmos_inverter & stacked active loads): flip inputs right & output left
+  // when signal flow runs cleanly right-to-left.
+  const resolveInverterFlipped = (colIdx: number): boolean => {
+    const pGate = netDirection(netlist.nodeToNet['pmos_left.gate'], 'pmos_left', colIdx);
+    const nGate = netDirection(netlist.nodeToNet['nmos_left.gate'], 'nmos_left', colIdx);
+    const outDir = netDirection(netlist.nodeToNet['nmos_left.drain'] ?? netlist.nodeToNet['pmos_left.drain'], 'nmos_left', colIdx);
+    const gateRight = (pGate.hasRight || nGate.hasRight) && !pGate.hasLeft && !nGate.hasLeft;
+    const outLeft = outDir.hasLeft && !outDir.hasRight;
+    return gateRight && (outLeft || (!outDir.hasLeft && !outDir.hasRight));
+  };
+
+  const resolveStackedFlipped = (pair: StackedActiveLoad, colIdx: number): boolean => {
+    const gateDir = netDirection(netlist.nodeToNet[`${pair.fetId}.gate`], pair.fetId, colIdx);
+    const outDir = netDirection(netlist.nodeToNet[`${pair.fetId}.drain`] ?? netlist.nodeToNet[`${pair.mirId}.output`], pair.fetId, colIdx);
+    const gateRight = gateDir.hasRight && !gateDir.hasLeft;
+    const outLeft = outDir.hasLeft && !outDir.hasRight;
+    return gateRight && (outLeft || (!outDir.hasLeft && !outDir.hasRight));
+  };
+
+  // Auto-flip differential blocks (ota_5t, pmos_dp, nmos_dp) by swapping left/right halves
+  // when swapping strictly reduces horizontal gate/drain wire tension.
+  const resolveDiffSwapped = (devId: 'ota_5t' | 'pmos_dp' | 'nmos_dp', colIdx: number): boolean => {
+    const lGate = netDirection(netlist.nodeToNet[`${devId}.left.gate`], devId, colIdx);
+    const rGate = netDirection(netlist.nodeToNet[`${devId}.right.gate`], devId, colIdx);
+    const lDrain = netDirection(netlist.nodeToNet[`${devId}.left.drain`], devId, colIdx);
+    const rDrain = netDirection(netlist.nodeToNet[`${devId}.right.drain`], devId, colIdx);
+    // Positive score means left pins lean right and right pins lean left -> swap reduces crossings!
+    const score =
+      (lGate.avgCol - colIdx) - (rGate.avgCol - colIdx) +
+      0.5 * ((lDrain.avgCol - colIdx) - (rDrain.avgCol - colIdx));
+    return score > 0.25;
+  };
+
+  const inverterFlipped = new Map<string, boolean>();
+  const stackedFlipped = new Map<string, boolean>();
+  const diffSwapped = new Map<string, boolean>();
+
+  // Compute outer attachment coordinate for a pill straddling a box edge (1/4 outside, 3/4 inside),
+  // tucked 3px underneath the rounded pill capsule so wires never leave sub-pixel gaps.
   const edgeAnchorX = (edgeX: number, edge: 'left' | 'right', bus: BusId | undefined) => {
     const { pillW } = measurePill(bus);
-    const out = Math.round(pillW * 0.25);
+    const out = Math.max(0, Math.round(pillW * 0.25) - 3);
     return edge === 'left' ? edgeX - out : edgeX + out;
   };
 
@@ -354,30 +407,32 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
     } else if (id === 'ota_5t') {
       const boxLeft = x0 + 14;
       const boxRight = x0 + COL_W - 14;
+      const swapped = resolveDiffSwapped('ota_5t', colIdx);
+      diffSwapped.set('ota_5t', swapped);
       anchors.push({
         id: 'ota_5t.left.gate',
         node: 'ota_5t.left.gate',
-        x: edgeAnchorX(boxLeft, 'left', ota.left.gate[0]),
+        x: edgeAnchorX(swapped ? boxRight : boxLeft, swapped ? 'right' : 'left', ota.left.gate[0]),
         y: 252,
-        dir: 'left',
+        dir: swapped ? 'right' : 'left',
         bus: ota.left.gate[0] ?? null,
         colIndex: colIdx,
       });
       anchors.push({
         id: 'ota_5t.right.gate',
         node: 'ota_5t.right.gate',
-        x: edgeAnchorX(boxRight, 'right', ota.right.gate[0]),
+        x: edgeAnchorX(swapped ? boxLeft : boxRight, swapped ? 'left' : 'right', ota.right.gate[0]),
         y: 252,
-        dir: 'right',
+        dir: swapped ? 'left' : 'right',
         bus: ota.right.gate[0] ?? null,
         colIndex: colIdx,
       });
       anchors.push({
         id: 'ota_5t.right.drain',
         node: 'ota_5t.right.drain',
-        x: edgeAnchorX(boxRight, 'right', ota.right.drain[0]),
+        x: edgeAnchorX(swapped ? boxLeft : boxRight, swapped ? 'left' : 'right', ota.right.drain[0]),
         y: 204,
-        dir: 'right',
+        dir: swapped ? 'left' : 'right',
         bus: ota.right.drain[0] ?? null,
         colIndex: colIdx,
       });
@@ -385,9 +440,9 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
         anchors.push({
           id: 'ota_5t.left.drain',
           node: 'ota_5t.left.drain',
-          x: edgeAnchorX(boxLeft, 'left', ota.left.drain[0]),
+          x: edgeAnchorX(swapped ? boxRight : boxLeft, swapped ? 'right' : 'left', ota.left.drain[0]),
           y: 204,
-          dir: 'left',
+          dir: swapped ? 'right' : 'left',
           bus: ota.left.drain[0],
           colIndex: colIdx,
         });
@@ -395,41 +450,47 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
     } else if (id === 'cmos_inverter') {
       const boxLeft = x0 + 26;
       const boxRight = x0 + COL_W - 26;
+      const flipped = resolveInverterFlipped(colIdx);
+      inverterFlipped.set(id, flipped);
+      const gateEdge: 'left' | 'right' = flipped ? 'right' : 'left';
+      const outEdge: 'left' | 'right' = flipped ? 'left' : 'right';
+      const gateEdgeX = flipped ? boxRight : boxLeft;
+      const outEdgeX = flipped ? boxLeft : boxRight;
       const sharedDrainBus = fets.nmos_left.drain[0] ?? fets.pmos_left.drain[0];
       anchors.push({
         id: 'pmos_left.gate',
         node: 'pmos_left.gate',
-        x: edgeAnchorX(boxLeft, 'left', fets.pmos_left.gate[0]),
+        x: edgeAnchorX(gateEdgeX, gateEdge, fets.pmos_left.gate[0]),
         y: 174,
-        dir: 'left',
+        dir: gateEdge,
         bus: fets.pmos_left.gate[0] ?? null,
         colIndex: colIdx,
       });
       anchors.push({
         id: 'nmos_left.gate',
         node: 'nmos_left.gate',
-        x: edgeAnchorX(boxLeft, 'left', fets.nmos_left.gate[0]),
+        x: edgeAnchorX(gateEdgeX, gateEdge, fets.nmos_left.gate[0]),
         y: 326,
-        dir: 'left',
+        dir: gateEdge,
         bus: fets.nmos_left.gate[0] ?? null,
         colIndex: colIdx,
       });
-      // Register shared inverter drain once on the outer right edge of the inverter's 6AB pill
+      // Register shared inverter drain once on the outer edge of the inverter's pill
       anchors.push({
         id: 'pmos_left.drain',
         node: 'pmos_left.drain',
-        x: edgeAnchorX(boxRight, 'right', sharedDrainBus),
+        x: edgeAnchorX(outEdgeX, outEdge, sharedDrainBus),
         y: 250,
-        dir: 'right',
+        dir: outEdge,
         bus: fets.pmos_left.drain[0] ?? null,
         colIndex: colIdx,
       });
       anchors.push({
         id: 'nmos_left.drain',
         node: 'nmos_left.drain',
-        x: edgeAnchorX(boxRight, 'right', sharedDrainBus),
+        x: edgeAnchorX(outEdgeX, outEdge, sharedDrainBus),
         y: 250,
-        dir: 'right',
+        dir: outEdge,
         bus: fets.nmos_left.drain[0] ?? null,
         colIndex: colIdx,
       });
@@ -458,7 +519,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
         id: `${fetId}.drain`,
         node: `${fetId}.drain`,
         x: sdX,
-        y: isPmos ? boxBot + PILL_H * 0.25 : boxTop - PILL_H * 0.25,
+        y: isPmos ? boxBot + PILL_H * 0.25 - 2 : boxTop - PILL_H * 0.25 + 2,
         dir: isPmos ? 'bottom' : 'top',
         bus: fet.drain[0] ?? null,
         colIndex: colIdx,
@@ -470,39 +531,41 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
       const boxRight = x0 + COL_W - 14;
       const inY = isPmos ? 248 : 232;
       const drainY = isPmos ? 314 : 166;
+      const swapped = resolveDiffSwapped(id, colIdx);
+      diffSwapped.set(id, swapped);
       anchors.push({
         id: `${id}.left.gate`,
         node: `${id}.left.gate`,
-        x: edgeAnchorX(boxLeft, 'left', dp.left.gate[0]),
+        x: edgeAnchorX(swapped ? boxRight : boxLeft, swapped ? 'right' : 'left', dp.left.gate[0]),
         y: inY,
-        dir: 'left',
+        dir: swapped ? 'right' : 'left',
         bus: dp.left.gate[0] ?? null,
         colIndex: colIdx,
       });
       anchors.push({
         id: `${id}.right.gate`,
         node: `${id}.right.gate`,
-        x: edgeAnchorX(boxRight, 'right', dp.right.gate[0]),
+        x: edgeAnchorX(swapped ? boxLeft : boxRight, swapped ? 'left' : 'right', dp.right.gate[0]),
         y: inY,
-        dir: 'right',
+        dir: swapped ? 'left' : 'right',
         bus: dp.right.gate[0] ?? null,
         colIndex: colIdx,
       });
       anchors.push({
         id: `${id}.left.drain`,
         node: `${id}.left.drain`,
-        x: edgeAnchorX(boxLeft, 'left', dp.left.drain[0]),
+        x: edgeAnchorX(swapped ? boxRight : boxLeft, swapped ? 'right' : 'left', dp.left.drain[0]),
         y: drainY,
-        dir: 'left',
+        dir: swapped ? 'right' : 'left',
         bus: dp.left.drain[0] ?? null,
         colIndex: colIdx,
       });
       anchors.push({
         id: `${id}.right.drain`,
         node: `${id}.right.drain`,
-        x: edgeAnchorX(boxRight, 'right', dp.right.drain[0]),
+        x: edgeAnchorX(swapped ? boxLeft : boxRight, swapped ? 'left' : 'right', dp.right.drain[0]),
         y: drainY,
-        dir: 'right',
+        dir: swapped ? 'left' : 'right',
         bus: dp.right.drain[0] ?? null,
         colIndex: colIdx,
       });
@@ -514,31 +577,35 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
         const fet = fets[pair.fetId];
         const boxLeft = x0 + 26;
         const boxRight = x0 + COL_W - 26;
+        const flipped = resolveStackedFlipped(pair, colIdx);
+        stackedFlipped.set(id, flipped);
+        const gateEdge: 'left' | 'right' = flipped ? 'right' : 'left';
+        const outEdge: 'left' | 'right' = flipped ? 'left' : 'right';
         const sharedBus = fet.drain[0] ?? mir.output[0];
         anchors.push({
           id: `${pair.fetId}.gate`,
           node: `${pair.fetId}.gate`,
-          x: edgeAnchorX(boxLeft, 'left', fet.gate[0]),
+          x: edgeAnchorX(flipped ? boxRight : boxLeft, gateEdge, fet.gate[0]),
           y: 326,
-          dir: 'left',
+          dir: gateEdge,
           bus: fet.gate[0] ?? null,
           colIndex: colIdx,
         });
         anchors.push({
           id: `${pair.mirId}.output`,
           node: `${pair.mirId}.output`,
-          x: edgeAnchorX(boxRight, 'right', sharedBus),
+          x: edgeAnchorX(flipped ? boxLeft : boxRight, outEdge, sharedBus),
           y: 250,
-          dir: 'right',
+          dir: outEdge,
           bus: mir.output[0] ?? null,
           colIndex: colIdx,
         });
         anchors.push({
           id: `${pair.fetId}.drain`,
           node: `${pair.fetId}.drain`,
-          x: edgeAnchorX(boxRight, 'right', sharedBus),
+          x: edgeAnchorX(flipped ? boxLeft : boxRight, outEdge, sharedBus),
           y: 250,
-          dir: 'right',
+          dir: outEdge,
           bus: fet.drain[0] ?? null,
           colIndex: colIdx,
         });
@@ -553,7 +620,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
           id: `${id}.output`,
           node: `${id}.output`,
           x: cx,
-          y: isPmos ? boxBot + PILL_H * 0.25 : boxTop - PILL_H * 0.25,
+          y: isPmos ? boxBot + PILL_H * 0.25 - 2 : boxTop - PILL_H * 0.25 + 2,
           dir: isPmos ? 'bottom' : 'top',
           bus: mir.output[0] ?? null,
           colIndex: colIdx,
@@ -590,7 +657,9 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
   const suggestPadY = (bus: BusId, fallbackY: number, padColIdx: number): number => {
     const netId = netlist.nodeToNet[`bus:${bus}`];
     if (!netId) return fallbackY;
-    const matched = anchors.filter((a) => netlist.nodeToNet[a.node] === netId);
+    const matched = anchors.filter(
+      (a) => netlist.nodeToNet[a.node] === netId && a.node !== `bus:${bus}`,
+    );
     if (matched.length === 0) return fallbackY;
     // Check if this net spans non-adjacent columns (routed via top or bottom channel track).
     // Placing top-track pads high and bottom-track pads low avoids crossing adjacent horizontal wires.
@@ -659,16 +728,17 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
   const offchipRcColIdx = orderedIds.indexOf('offchip_rc');
   if (offchipRcColIdx >= 0) {
     const x0 = 12 + offchipRcColIdx * COL_W;
+    const ua2Max = usesIbias ? 340 : PAD_MAX_Y;
     // Keep V_C / ua[1] between R_ext (156..200) and C_ext (316..324) so the RC leg stays clean
-    ua1Y = clampPadY(suggestPadY('1A', 252, offchipRcColIdx), 210, 300);
-    ua2Y = clampPadY(suggestPadY('3A', 356, offchipRcColIdx), PAD_MIN_Y, PAD_MAX_Y);
+    ua1Y = clampPadY(suggestPadY('1A', 252, offchipRcColIdx), 210, 290);
+    ua2Y = clampPadY(suggestPadY('3A', 330, offchipRcColIdx), PAD_MIN_Y, ua2Max);
     if (Math.abs(ua2Y - ua1Y) < PAD_MIN_GAP) {
-      ua2Y = ua1Y + PAD_MIN_GAP <= PAD_MAX_Y ? ua1Y + PAD_MIN_GAP : ua1Y - PAD_MIN_GAP;
+      ua2Y = ua1Y + PAD_MIN_GAP <= ua2Max ? ua1Y + PAD_MIN_GAP : Math.max(PAD_MIN_Y, ua1Y - PAD_MIN_GAP);
     }
     anchors.push({
       id: 'pad.ua1',
       node: 'bus:1A',
-      x: x0 + 160,
+      x: x0 + 159,
       y: ua1Y,
       dir: 'right',
       bus: '1A',
@@ -677,7 +747,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
     anchors.push({
       id: 'pad.ua2',
       node: 'bus:3A',
-      x: x0 + 160,
+      x: x0 + 159,
       y: ua2Y,
       dir: 'right',
       bus: '3A',
@@ -689,11 +759,11 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
   // so ua[0] aligns cleanly opposite its bias entry while lower-track nets (e.g. 2B) sit below it.
   const resolvedInputPads: Array<{ ua: AnalogUaPin; bus: BusId; y: number; dualUse: boolean }> = [];
   const showUa0Pad = usesIbias && (showLeftInputBreadboard || offchipRcColIdx >= 0);
-  let ua0PadX = 12 + 184;
+  let ua0PadX = 12 + 189;
   let ua0Y = 334;
   if (showLeftInputBreadboard) {
     const x0 = 12; // col 0
-    ua0PadX = x0 + 184;
+    ua0PadX = x0 + 189; // 6px overhanging right border (184+6=190), tucked 1px onto pad stroke
     const firstIbiasY = ibiasTargets.length > 0 ? Math.min(...ibiasTargets.map((t) => t.y)) : 334;
     const combined: Array<
       | { kind: 'bus'; ua: AnalogUaPin; bus: BusId; y: number; dualUse: boolean }
@@ -717,7 +787,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
         anchors.push({
           id: `pad.${item.ua.replace(/[\[\]]/g, '')}`,
           node: `bus:${item.bus}`,
-          x: x0 + 184,
+          x: x0 + 189,
           y: item.y,
           dir: 'right',
           bus: item.bus,
@@ -726,8 +796,23 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
       }
     }
   } else if (offchipRcColIdx >= 0) {
-    ua0PadX = 12 + offchipRcColIdx * COL_W + 160;
-    ua0Y = 152;
+    ua0PadX = 12 + offchipRcColIdx * COL_W + 159;
+    // Jointly order ua[1], ua[2], and fixed ua[0] (IBIAS) inside offchip_rc:
+    // align ua[0] straight opposite its bias target (e.g. y=334 on 5T-OTA) so a lower-track ua[2]
+    // (e.g. 3AB wrapping beneath OTA at y=398) sits BELOW ua[0] with zero crossings!
+    const firstIbiasY = ibiasTargets.length > 0 ? Math.min(...ibiasTargets.map((t) => t.y)) : 334;
+    const ua2Suggested = suggestPadY('3A', 380, offchipRcColIdx);
+    const ua2Anchor = anchors.find((a) => a.id === 'pad.ua2');
+    const isUa2Low = ua2Suggested >= 350;
+    if (ibiasTargets.length === 1 && firstIbiasY > ua1Y + 40 && isUa2Low) {
+      ua0Y = clampPadY(firstIbiasY, ua1Y + 44, 344);
+      ua2Y = Math.max(ua2Y, Math.min(386, ua0Y + 46));
+      if (ua2Anchor) ua2Anchor.y = ua2Y;
+    } else if (ibiasTargets.length > 1 || firstIbiasY >= Math.min(ua1Y, ua2Y) + 30) {
+      ua0Y = Math.min(390, Math.max(ua1Y, ua2Y) + 46);
+    } else {
+      ua0Y = Math.max(146, Math.min(ua1Y, ua2Y) - 50);
+    }
   }
 
   // Resolve output pad Y positions (rightmost Off-Chip Breadboard) and enforce minimum vertical separation
@@ -741,7 +826,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
       anchors.push({
         id: `pad.${p.ua.replace(/[\[\]]/g, '')}`,
         node: `bus:${p.bus}`,
-        x: x0 + 48,
+        x: x0 + 43, // 6px overhanging left border (48-6=42), tucked 1px onto pad stroke
         y: p.y,
         dir: 'left',
         bus: p.bus,
@@ -754,6 +839,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
     BREADBOARD_BOT,
     ua1Y + 40,
     ua2Y + 40,
+    ...(showUa0Pad ? [ua0Y + 28] : []),
     ...resolvedInputPads.map((p) => p.y + 40),
   );
   const rightBoxBottom = resolvedOutputPads.reduce((acc, p) => Math.max(acc, p.y + 40), BREADBOARD_BOT);
@@ -795,35 +881,38 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
 
   // Collect static vertical drops (VGND ties + IBIAS verticals) so signal wires emit hop arcs over them
   const staticVerticals: Array<{ x: number; y1: number; y2: number }> = [];
+  const vgndVerticals: Array<{ x: number; y1: number; y2: number }> = [];
   renderIds.forEach((id, rawIdx) => {
     const colIdx = rawIdx + leftOffset;
     const x0 = 12 + colIdx * COL_W;
     const cx = x0 + COL_W / 2;
     if (id === 'offchip_rc') {
-      staticVerticals.push({ x: x0 + 78, y1: 324, y2: RAIL_BOT_Y });
+      vgndVerticals.push({ x: x0 + 78, y1: 324, y2: RAIL_BOT_Y });
     } else if (id === 'ota_5t') {
-      staticVerticals.push({ x: cx, y1: 360, y2: RAIL_BOT_Y });
+      vgndVerticals.push({ x: cx, y1: 360, y2: RAIL_BOT_Y });
     } else if (id === 'cmos_inverter' && fets.nmos_left.gnd_tie?.closed) {
-      staticVerticals.push({ x: cx + 8, y1: 352, y2: RAIL_BOT_Y });
+      const sdX = inverterFlipped.get(id) ? cx - 8 : cx + 8;
+      vgndVerticals.push({ x: sdX, y1: 352, y2: RAIL_BOT_Y });
     } else if (id === 'nmos_left' || id === 'nmos_right' || id === 'discharge_nmos') {
       const fetId = id === 'discharge_nmos' ? 'nmos_right' : id;
       const fet = fets[fetId];
       if (fet.gnd_tie?.closed) {
         const facing = standaloneFacing.get(id) ?? 'left';
         const sdX = facing === 'right' ? cx - 8 : cx + 8;
-        staticVerticals.push({ x: sdX, y1: 352, y2: RAIL_BOT_Y });
+        vgndVerticals.push({ x: sdX, y1: 352, y2: RAIL_BOT_Y });
       }
     } else if (id === 'nmos_dp') {
-      staticVerticals.push({ x: cx, y1: 360, y2: RAIL_BOT_Y });
+      vgndVerticals.push({ x: cx, y1: 360, y2: RAIL_BOT_Y });
     } else if (id === 'mirn_a' || id === 'mirn_b') {
-      staticVerticals.push({ x: cx, y1: 344, y2: RAIL_BOT_Y });
+      vgndVerticals.push({ x: cx, y1: 344, y2: RAIL_BOT_Y });
     } else if (stackedPairs.has(id)) {
       const pair = stackedPairs.get(id)!;
       if (fets[pair.fetId].gnd_tie?.closed) {
-        staticVerticals.push({ x: cx, y1: 352, y2: RAIL_BOT_Y });
+        vgndVerticals.push({ x: cx, y1: 352, y2: RAIL_BOT_Y });
       }
     }
   });
+  staticVerticals.push(...vgndVerticals);
   if (showUa0Pad && ibiasTargets.length > 0 && !ibiasDirectHoriz) {
     if (ibiasDirectStep && ibiasOnly) {
       const midX = Math.round((ua0PadX + ibiasOnly.x) / 2);
@@ -839,6 +928,28 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
   }
 
   const routed = routeSignalWires(anchors, config, netlist, 398, boxObstacles, staticVerticals);
+
+  // Collect vertical signal & VGND lines so horizontal gray IBIAS segments also render clean hop arcs
+  const ibiasCrossingsFor = (x1: number, x2: number, y: number): number[] => {
+    const loX = Math.min(x1, x2);
+    const hiX = Math.max(x1, x2);
+    const hits: number[] = [];
+    for (const v of vgndVerticals) {
+      if (v.x > loX + 2 && v.x < hiX - 2 && y > Math.min(v.y1, v.y2) + 2 && y < Math.max(v.y1, v.y2) - 2) {
+        hits.push(v.x);
+      }
+    }
+    for (const w of routed.wires) {
+      for (const s of w.segments) {
+        if (Math.abs(s.x1 - s.x2) >= 0.5) continue;
+        const sx = s.x1;
+        if (sx > loX + 2 && sx < hiX - 2 && y > Math.min(s.y1, s.y2) + 2 && y < Math.max(s.y1, s.y2) - 2) {
+          hits.push(sx);
+        }
+      }
+    }
+    return hits;
+  };
 
   /**
    * Compact inline port dropdown pill straddling a module box border:
@@ -1169,7 +1280,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                 return (
                   <g key={p.ua}>
                     <rect
-                      x={x0 + 168}
+                      x={x0 + 174}
                       y={p.y - 8}
                       width="16"
                       height="16"
@@ -1179,7 +1290,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                       stroke-width="1.8"
                     />
                     <text
-                      x={x0 + 160}
+                      x={x0 + 166}
                       y={p.y - 2}
                       text-anchor="end"
                       font-size="9"
@@ -1190,7 +1301,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                       {p.ua} · Pin {pcb(p.ua)}
                     </text>
                     <text
-                      x={x0 + 160}
+                      x={x0 + 166}
                       y={p.y + 9}
                       text-anchor="end"
                       font-size="8"
@@ -1205,7 +1316,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
               {showUa0Pad && (
                 <g data-testid="pad-ua0-ibias">
                   <rect
-                    x={x0 + 168}
+                    x={x0 + 174}
                     y={ua0Y - 8}
                     width="16"
                     height="16"
@@ -1215,7 +1326,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                     stroke-width="1.8"
                   />
                   <text
-                    x={x0 + 160}
+                    x={x0 + 166}
                     y={ua0Y - 2}
                     text-anchor="end"
                     font-size="9"
@@ -1226,7 +1337,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                     ua[0] · Pin {pcb('ua[0]')}
                   </text>
                   <text
-                    x={x0 + 160}
+                    x={x0 + 166}
                     y={ua0Y + 9}
                     text-anchor="end"
                     font-size="8"
@@ -1308,17 +1419,19 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
 
                 {/* ua[2] threshold pad */}
                 <rect x={x0 + 144} y={ua2Y - 8} width="16" height="16" rx="2" fill="#fff" stroke="#334155" stroke-width="1.5" />
-                <text x={x0 + 152} y={ua2Y + 19} text-anchor="middle" font-size="8.5" font-family="monospace" font-weight="700" fill="#334155">
-                  ua[2]
+                <rect x={x0 + 86} y={ua2Y - 10} width="54" height="20" rx="2" fill="#f8fafc" />
+                <text x={x0 + 139} y={ua2Y - 2} text-anchor="end" font-size="8" font-family="monospace" font-weight="700" fill="#334155">
+                  ua[2] · {pcb('ua[2]')}
                 </text>
-                <text x={x0 + 152} y={ua2Y + 29} text-anchor="middle" font-size="8" font-family="monospace" fill="#64748b">
-                  Pin {pcb('ua[2]')}
+                <text x={x0 + 139} y={ua2Y + 7} text-anchor="end" font-size="7" font-family="monospace" fill="#64748b">
+                  Bus 3A
                 </text>
 
                 {/* Fixed ua[0] (IBIAS) reference pad when any IBIAS-biased device is active */}
                 {showUa0Pad && (
                   <g data-testid="pad-ua0-ibias-rc">
                     <rect x={x0 + 144} y={ua0Y - 8} width="16" height="16" rx="2" fill="#f1f5f9" stroke="#475569" stroke-width="1.8" />
+                    <rect x={x0 + 86} y={ua0Y - 10} width="54" height="20" rx="2" fill="#f8fafc" />
                     <text x={x0 + 139} y={ua0Y - 2} text-anchor="end" font-size="7.5" font-family="monospace" font-weight="700" fill="#334155">
                       ua[0] · {pcb('ua[0]')}
                     </text>
@@ -1440,9 +1553,18 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                 <line x1={cx - 46} y1={184} x2={cx - 46} y2={226} stroke="#334155" stroke-width="1.8" />
                 <line x1={cx + 46} y1={184} x2={cx + 46} y2={226} stroke="#334155" stroke-width="1.8" />
 
-                {/* Output D- wire stub right to box edge */}
-                <circle cx={cx + 46} cy={204} r="3.2" fill="#b45309" />
-                <line x1={cx + 46} y1={204} x2={x0 + COL_W - 14} y2={204} stroke="#b45309" stroke-width="2" />
+                {/* Output D- wire stub to active output box edge */}
+                {(() => {
+                  const swapped = Boolean(diffSwapped.get('ota_5t'));
+                  const outNodeX = swapped ? cx - 46 : cx + 46;
+                  const outEdgeX = swapped ? x0 + 14 : x0 + COL_W - 14;
+                  return (
+                    <>
+                      <circle cx={outNodeX} cy={204} r="3.2" fill="#b45309" />
+                      <line x1={outNodeX} y1={204} x2={outEdgeX} y2={204} stroke="#b45309" stroke-width="2" />
+                    </>
+                  );
+                })()}
 
                 {/* NMOS diff pair inputs (4x fixed): gates face OUTWARD */}
                 <InlineMosfet cx={cx - 54} cy={252} polarity="nmos" facing="left" />
@@ -1483,36 +1605,37 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                 {(() => {
                   const boxLeft = x0 + 14;
                   const boxRight = x0 + COL_W - 14;
+                  const swapped = Boolean(diffSwapped.get('ota_5t'));
                   pillNodes.push(
                     renderWirePillDropdown({
-                      x: boxLeft,
+                      x: swapped ? boxRight : boxLeft,
                       y: 252,
                       deviceId: 'ota_5t',
                       terminal: 'left.gate',
                       terminalNode: 'ota_5t.left.gate',
                       currentBus: ota.left.gate[0],
                       ariaLabel: 'OTA Left Gate Bus',
-                      edge: 'left',
+                      edge: swapped ? 'right' : 'left',
                     }),
                     renderWirePillDropdown({
-                      x: boxRight,
+                      x: swapped ? boxLeft : boxRight,
                       y: 252,
                       deviceId: 'ota_5t',
                       terminal: 'right.gate',
                       terminalNode: 'ota_5t.right.gate',
                       currentBus: ota.right.gate[0],
                       ariaLabel: 'OTA Right Gate Bus',
-                      edge: 'right',
+                      edge: swapped ? 'left' : 'right',
                     }),
                     renderWirePillDropdown({
-                      x: boxRight,
+                      x: swapped ? boxLeft : boxRight,
                       y: 204,
                       deviceId: 'ota_5t',
                       terminal: 'right.drain',
                       terminalNode: 'ota_5t.right.drain',
                       currentBus: ota.right.drain[0],
                       ariaLabel: 'OTA Right Drain Bus',
-                      edge: 'right',
+                      edge: swapped ? 'left' : 'right',
                     }),
                   );
                   return null;
@@ -1526,6 +1649,13 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
             const nl = fets.nmos_left;
             const boxLeft = x0 + 26;
             const boxRight = x0 + COL_W - 26;
+            const flipped = Boolean(inverterFlipped.get(id));
+            const facing: 'left' | 'right' = flipped ? 'right' : 'left';
+            const outEdge: 'left' | 'right' = flipped ? 'left' : 'right';
+            const sdX = flipped ? cx - 8 : cx + 8;
+            const gateEdgeX = flipped ? boxRight : boxLeft;
+            const outEdgeX = flipped ? boxLeft : boxRight;
+            const badgeX = flipped ? cx - 88 : cx + 28;
             const sharedDrainBus = nl.drain[0] ?? pl.drain[0];
             const sharedDrainColor = sharedDrainBus
               ? getBusLineHex(
@@ -1535,8 +1665,8 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                 )
               : '#64748b';
             return (
-              <g key={id}>
-                {/* Subtle outer CMOS Inverter module frame so 6AB pill straddles its right edge */}
+              <g key={id} data-flipped={flipped ? 'true' : 'false'}>
+                {/* Subtle outer CMOS Inverter module frame so output pill straddles its edge */}
                 <rect
                   x={boxLeft}
                   y={114}
@@ -1550,7 +1680,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                 {/* PMOS Pull-Up inner box */}
                 <rect x={boxLeft + 4} y={118} width={COL_W - 60} height={112} rx="6" fill="#fff" stroke="#e2e8f0" stroke-width="1.1" />
                 {pl.vdd_tie?.closed && (
-                  <line x1={cx + 8} y1={RAIL_TOP_Y} x2={cx + 8} y2={148} stroke="#dc2626" stroke-width="2" />
+                  <line x1={sdX} y1={RAIL_TOP_Y} x2={sdX} y2={148} stroke="#dc2626" stroke-width="2" />
                 )}
                 <rect x={cx - 72} y={124} width="144" height="16" rx="4" fill="#ffffff" />
                 <text x={cx} y={136} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
@@ -1579,10 +1709,10 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                     ×
                   </button>
                 </foreignObject>
-                <InlineMosfet cx={cx} cy={174} polarity="pmos" />
-                <line x1={boxLeft} y1={174} x2={cx - 28} y2={174} stroke="#334155" stroke-width="1.8" />
+                <InlineMosfet cx={cx} cy={174} polarity="pmos" facing={facing} />
+                <line x1={gateEdgeX} y1={174} x2={flipped ? cx + 28 : cx - 28} y2={174} stroke="#334155" stroke-width="1.8" />
                 <InlineWidthBadge
-                  x={cx + 28}
+                  x={badgeX}
                   y={174}
                   mult={pl.mult}
                   legalMults={[1, 2, 3, 4]}
@@ -1590,10 +1720,10 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                   onChange={(m) => studioStore.setDeviceMult('pmos_left', m)}
                 />
 
-                {/* Shared Drain center vertical wire + single color-matched stub to box right border */}
-                <line x1={cx + 8} y1={200} x2={cx + 8} y2={300} stroke="#334155" stroke-width="2" />
-                <circle cx={cx + 8} cy={250} r="3.5" fill={sharedDrainColor} />
-                <line x1={cx + 8} y1={250} x2={boxRight} y2={250} stroke={sharedDrainColor} stroke-width="2.2" />
+                {/* Shared Drain center vertical wire + single color-matched stub to box border */}
+                <line x1={sdX} y1={200} x2={sdX} y2={300} stroke="#334155" stroke-width="2" />
+                <circle cx={sdX} cy={250} r="3.5" fill={sharedDrainColor} />
+                <line x1={sdX} y1={250} x2={outEdgeX} y2={250} stroke={sharedDrainColor} stroke-width="2.2" />
 
                 {/* NMOS Pull-Down inner box */}
                 <rect x={boxLeft + 4} y={272} width={COL_W - 60} height={112} rx="6" fill="#fff" stroke="#e2e8f0" stroke-width="1.1" />
@@ -1623,13 +1753,13 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                     ×
                   </button>
                 </foreignObject>
-                <InlineMosfet cx={cx} cy={326} polarity="nmos" />
-                <line x1={boxLeft} y1={326} x2={cx - 28} y2={326} stroke="#334155" stroke-width="1.8" />
+                <InlineMosfet cx={cx} cy={326} polarity="nmos" facing={facing} />
+                <line x1={gateEdgeX} y1={326} x2={flipped ? cx + 28 : cx - 28} y2={326} stroke="#334155" stroke-width="1.8" />
                 {nl.gnd_tie?.closed && (
-                  <line x1={cx + 8} y1={352} x2={cx + 8} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
+                  <line x1={sdX} y1={352} x2={sdX} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
                 )}
                 <InlineWidthBadge
-                  x={cx + 28}
+                  x={badgeX}
                   y={326}
                   mult={nl.mult}
                   legalMults={[1, 2, 3, 4]}
@@ -1641,34 +1771,34 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                 {(() => {
                   pillNodes.push(
                     renderWirePillDropdown({
-                      x: boxLeft,
+                      x: gateEdgeX,
                       y: 174,
                       deviceId: 'pmos_left',
                       terminal: 'gate',
                       terminalNode: 'pmos_left.gate',
                       currentBus: pl.gate[0],
                       ariaLabel: 'PMOS Left Gate Bus',
-                      edge: 'left',
+                      edge: facing,
                     }),
                     renderWirePillDropdown({
-                      x: boxLeft,
+                      x: gateEdgeX,
                       y: 326,
                       deviceId: 'nmos_left',
                       terminal: 'gate',
                       terminalNode: 'nmos_left.gate',
                       currentBus: nl.gate[0],
                       ariaLabel: 'NMOS Left Gate Bus',
-                      edge: 'left',
+                      edge: facing,
                     }),
                     renderWirePillDropdown({
-                      x: boxRight,
+                      x: outEdgeX,
                       y: 250,
                       deviceId: 'nmos_left',
                       terminal: 'drain',
                       terminalNode: 'nmos_left.drain',
                       currentBus: sharedDrainBus,
                       ariaLabel: 'NMOS Left Drain Bus',
-                      edge: 'right',
+                      edge: outEdge,
                     }),
                   );
                   return null;
@@ -1989,46 +2119,47 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                 {(() => {
                   const boxLeft = x0 + 14;
                   const boxRight = x0 + COL_W - 14;
+                  const swapped = Boolean(diffSwapped.get(id));
                   pillNodes.push(
                     renderWirePillDropdown({
-                      x: boxLeft,
+                      x: swapped ? boxRight : boxLeft,
                       y: inY,
                       deviceId: id,
                       terminal: 'left.gate',
                       terminalNode: `${id}.left.gate`,
                       currentBus: dp.left.gate[0],
                       ariaLabel: `${id} Left Gate Bus`,
-                      edge: 'left',
+                      edge: swapped ? 'right' : 'left',
                     }),
                     renderWirePillDropdown({
-                      x: boxRight,
+                      x: swapped ? boxLeft : boxRight,
                       y: inY,
                       deviceId: id,
                       terminal: 'right.gate',
                       terminalNode: `${id}.right.gate`,
                       currentBus: dp.right.gate[0],
                       ariaLabel: `${id} Right Gate Bus`,
-                      edge: 'right',
+                      edge: swapped ? 'left' : 'right',
                     }),
                     renderWirePillDropdown({
-                      x: boxLeft,
+                      x: swapped ? boxRight : boxLeft,
                       y: drainY,
                       deviceId: id,
                       terminal: 'left.drain',
                       terminalNode: `${id}.left.drain`,
                       currentBus: dp.left.drain[0],
                       ariaLabel: `${id} Left Drain Bus`,
-                      edge: 'left',
+                      edge: swapped ? 'right' : 'left',
                     }),
                     renderWirePillDropdown({
-                      x: boxRight,
+                      x: swapped ? boxLeft : boxRight,
                       y: drainY,
                       deviceId: id,
                       terminal: 'right.drain',
                       terminalNode: `${id}.right.drain`,
                       currentBus: dp.right.drain[0],
                       ariaLabel: `${id} Right Drain Bus`,
-                      edge: 'right',
+                      edge: swapped ? 'left' : 'right',
                     }),
                   );
                   return null;
@@ -2124,11 +2255,19 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                   />
 
                   {/* Shared center vertical current path (I_SRC -> dot -> NMOS drain) */}
-                  <line x1={cx} y1={190} x2={cx} y2={300} stroke="#334155" stroke-width="2" />
-                  <circle cx={cx} cy={250} r="3.5" fill={sharedColor} />
-                  <line x1={cx} y1={250} x2={boxRight} y2={250} stroke={sharedColor} stroke-width="2.2" />
+                  {(() => {
+                    const flipped = Boolean(stackedFlipped.get(id));
+                    const outEdgeX = flipped ? boxLeft : boxRight;
+                    return (
+                      <>
+                        <line x1={cx} y1={190} x2={cx} y2={300} stroke="#334155" stroke-width="2" />
+                        <circle cx={cx} cy={250} r="3.5" fill={sharedColor} />
+                        <line x1={cx} y1={250} x2={outEdgeX} y2={250} stroke={sharedColor} stroke-width="2.2" />
+                      </>
+                    );
+                  })()}
 
-                  {/* Bottom inner box: NMOS (centered at cx - 8 so its D/S rail aligns straight at cx) */}
+                  {/* Bottom inner box: NMOS (centered so its D/S rail aligns straight at cx) */}
                   <rect x={boxLeft + 4} y={272} width={COL_W - 60} height={112} rx="6" fill="#fff" stroke="#e2e8f0" stroke-width="1.1" />
                   <text x={cx} y={289} text-anchor="middle" font-size="9.5" font-weight="700" fill="#334155">
                     NMOS [{pair.fetId}]
@@ -2156,45 +2295,54 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                       ×
                     </button>
                   </foreignObject>
-                  <InlineMosfet cx={cx - 8} cy={326} polarity="nmos" />
-                  <line x1={boxLeft} y1={326} x2={cx - 36} y2={326} stroke="#334155" stroke-width="1.8" />
-                  {fet.gnd_tie?.closed && (
-                    <line x1={cx} y1={352} x2={cx} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
-                  )}
-                  <InlineWidthBadge
-                    x={cx + 22}
-                    y={326}
-                    mult={fet.mult}
-                    legalMults={[1, 2, 3, 4]}
-                    label={pair.fetId}
-                    onChange={(m) => studioStore.setDeviceMult(pair.fetId, m)}
-                  />
-
-                  {/* Port dropdowns straddling outer frame edges (1/4 outside, 3/4 inside) */}
                   {(() => {
-                    pillNodes.push(
-                      renderWirePillDropdown({
-                        x: boxLeft,
-                        y: 326,
-                        deviceId: pair.fetId,
-                        terminal: 'gate',
-                        terminalNode: `${pair.fetId}.gate`,
-                        currentBus: fet.gate[0],
-                        ariaLabel: `${pair.fetId} Gate Bus`,
-                        edge: 'left',
-                      }),
-                      renderWirePillDropdown({
-                        x: boxRight,
-                        y: 250,
-                        deviceId: pair.fetId,
-                        terminal: 'drain',
-                        terminalNode: `${pair.fetId}.drain`,
-                        currentBus: sharedBus,
-                        ariaLabel: `${pair.fetId} Drain Bus`,
-                        edge: 'right',
-                      }),
+                    const flipped = Boolean(stackedFlipped.get(id));
+                    const facing: 'left' | 'right' = flipped ? 'right' : 'left';
+                    const outEdge: 'left' | 'right' = flipped ? 'left' : 'right';
+                    const gateEdgeX = flipped ? boxRight : boxLeft;
+                    const outEdgeX = flipped ? boxLeft : boxRight;
+                    return (
+                      <>
+                        <InlineMosfet cx={flipped ? cx + 8 : cx - 8} cy={326} polarity="nmos" facing={facing} />
+                        <line x1={gateEdgeX} y1={326} x2={flipped ? cx + 36 : cx - 36} y2={326} stroke="#334155" stroke-width="1.8" />
+                        {fet.gnd_tie?.closed && (
+                          <line x1={cx} y1={352} x2={cx} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
+                        )}
+                        <InlineWidthBadge
+                          x={flipped ? cx - 88 : cx + 22}
+                          y={326}
+                          mult={fet.mult}
+                          legalMults={[1, 2, 3, 4]}
+                          label={pair.fetId}
+                          onChange={(m) => studioStore.setDeviceMult(pair.fetId, m)}
+                        />
+                        {(() => {
+                          pillNodes.push(
+                            renderWirePillDropdown({
+                              x: gateEdgeX,
+                              y: 326,
+                              deviceId: pair.fetId,
+                              terminal: 'gate',
+                              terminalNode: `${pair.fetId}.gate`,
+                              currentBus: fet.gate[0],
+                              ariaLabel: `${pair.fetId} Gate Bus`,
+                              edge: facing,
+                            }),
+                            renderWirePillDropdown({
+                              x: outEdgeX,
+                              y: 250,
+                              deviceId: pair.fetId,
+                              terminal: 'drain',
+                              terminalNode: `${pair.fetId}.drain`,
+                              currentBus: sharedBus,
+                              ariaLabel: `${pair.fetId} Drain Bus`,
+                              edge: outEdge,
+                            }),
+                          );
+                          return null;
+                        })()}
+                      </>
                     );
-                    return null;
                   })()}
                 </g>
               );
@@ -2361,7 +2509,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                 return (
                   <g key={p.ua}>
                     <rect
-                      x={x0 + 48}
+                      x={x0 + 42}
                       y={p.y - 8}
                       width="16"
                       height="16"
@@ -2371,7 +2519,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                       stroke-width="1.8"
                     />
                     <text
-                      x={x0 + 72}
+                      x={x0 + 64}
                       y={p.y - 2}
                       font-size="9"
                       font-family="monospace"
@@ -2381,7 +2529,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                       {p.ua} · Pin {pcb(p.ua)}
                     </text>
                     <text
-                      x={x0 + 72}
+                      x={x0 + 64}
                       y={p.y + 9}
                       font-size="8"
                       font-family="monospace"
@@ -2399,33 +2547,41 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
         {/* Dedicated hardwired IBIAS (ua[0]) wire from leftmost breadboard pad to all bias tails/current sources */}
         {showUa0Pad && ibiasTargets.length > 0 && (() => {
           if (ibiasDirectHoriz && ibiasOnly) {
+            const hops = ibiasCrossingsFor(ua0PadX, ibiasOnly.x, ua0Y);
             return (
               <g data-testid="ibias-wires-layer" pointer-events="none">
-                <line
-                  x1={ua0PadX}
-                  y1={ua0Y}
-                  x2={ibiasOnly.x}
-                  y2={ibiasOnly.y}
+                <path
+                  d={buildHoppedHorizontalPath(ua0PadX, ibiasOnly.x, ua0Y, hops, 5)}
+                  fill="none"
                   stroke="#64748b"
                   stroke-width="1.5"
                   stroke-dasharray="5 3"
                   stroke-linecap="round"
+                  data-ibias-hops={hops.length}
                 />
               </g>
             );
           }
           if (ibiasDirectStep && ibiasOnly) {
             const midX = Math.round((ua0PadX + ibiasOnly.x) / 2);
+            const h1 = ibiasCrossingsFor(ua0PadX, midX, ua0Y);
+            const h2 = ibiasCrossingsFor(midX, ibiasOnly.x, ibiasOnly.y);
+            const d = [
+              buildHoppedHorizontalPath(ua0PadX, midX, ua0Y, h1, 5),
+              `M ${midX} ${ua0Y} L ${midX} ${ibiasOnly.y}`,
+              buildHoppedHorizontalPath(midX, ibiasOnly.x, ibiasOnly.y, h2, 5),
+            ].join(' ');
             return (
               <g data-testid="ibias-wires-layer" pointer-events="none">
                 <path
-                  d={`M ${ua0PadX} ${ua0Y} L ${midX} ${ua0Y} L ${midX} ${ibiasOnly.y} L ${ibiasOnly.x} ${ibiasOnly.y}`}
+                  d={d}
                   fill="none"
                   stroke="#64748b"
                   stroke-width="1.5"
                   stroke-dasharray="5 3"
                   stroke-linecap="round"
                   stroke-linejoin="round"
+                  data-ibias-hops={h1.length + h2.length}
                 />
               </g>
             );
@@ -2434,17 +2590,23 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
           const srcLeadX = ua0PadX + 10;
           const taps = ibiasTargets.map((t) => ({ tx: t.x - 10, x: t.x, y: t.y }));
           const maxTapX = Math.max(srcLeadX, ...taps.map((t) => t.tx));
+          const railHops = ibiasCrossingsFor(srcLeadX, maxTapX, railY);
+          const railD = [
+            `M ${ua0PadX} ${ua0Y} L ${srcLeadX} ${ua0Y} L ${srcLeadX} ${railY}`,
+            buildHoppedHorizontalPath(srcLeadX, maxTapX, railY, railHops, 5),
+          ].join(' ');
           return (
             <g data-testid="ibias-wires-layer" pointer-events="none">
-              {/* Pad exit down to IBIAS rail */}
+              {/* Pad exit down to IBIAS rail with hop arcs over vertical signal/VGND drops */}
               <path
-                d={`M ${ua0PadX} ${ua0Y} L ${srcLeadX} ${ua0Y} L ${srcLeadX} ${railY} L ${maxTapX} ${railY}`}
+                d={railD}
                 fill="none"
                 stroke="#64748b"
                 stroke-width="1.5"
                 stroke-dasharray="5 3"
                 stroke-linecap="round"
                 stroke-linejoin="round"
+                data-ibias-hops={railHops.length}
               />
               {taps.map((t, ti) => (
                 <g key={ti}>

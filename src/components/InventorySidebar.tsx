@@ -4,6 +4,7 @@ import { MosfetSvg } from './symbols/MosfetSvg';
 import { OtaSvg } from './symbols/OtaSvg';
 import { ANALOG_PIN_MAPS } from '../hardware/hardware-map';
 import { CapacitorSvg, ResistorSvg } from './symbols/PassiveSvg';
+import { CurrentSourceSvg } from './symbols/CurrentSourceSvg';
 
 interface InventorySidebarProps {
   state: StudioDerivedState;
@@ -49,13 +50,17 @@ export function InventorySidebar({ state }: InventorySidebarProps) {
 
   const pmosRem = [pmosLeftUsed, pmosRightUsed].filter((x) => !x).length;
   const nmosRem = [nmosLeftUsed, nmosRightUsed].filter((x) => !x).length;
-  const csIds = ['mirp_a', 'mirp_b', 'mirn_a', 'mirn_b'] as const;
-  const activeCs = csIds.filter((id) => isPlaced(id));
-  const csRem = csIds.length - activeCs.length;
+  const mirpAUsed = isPlaced('mirp_a');
+  const mirpBUsed = isPlaced('mirp_b');
+  const mirnAUsed = isPlaced('mirn_a');
+  const mirnBUsed = isPlaced('mirn_b');
+  const pmosCsRem = [mirpAUsed, mirpBUsed].filter((x) => !x).length;
+  const nmosCsRem = [mirnAUsed, mirnBUsed].filter((x) => !x).length;
 
   const nextAvailablePmos = !pmosLeftUsed ? 'pmos_left' : !pmosRightUsed ? 'pmos_right' : null;
   const nextAvailableNmos = !nmosLeftUsed ? 'nmos_left' : !nmosRightUsed ? 'nmos_right' : null;
-  const nextAvailableCs = csIds.find((id) => !isPlaced(id)) ?? null;
+  const nextAvailablePmosCs = !mirpAUsed ? 'mirp_a' : !mirpBUsed ? 'mirp_b' : null;
+  const nextAvailableNmosCs = !mirnAUsed ? 'mirn_a' : !mirnBUsed ? 'mirn_b' : null;
 
   const otaAvail = 1 - budget.otaUsed;
 
@@ -238,30 +243,79 @@ export function InventorySidebar({ state }: InventorySidebarProps) {
         </div>
       </div>
 
-      {/* Current Sources */}
-      <div class={`inv-item ${csRem === 0 ? 'depleted' : ''}`} style={{ flexDirection: 'column', alignItems: 'stretch', cursor: 'default' }}>
+      {/* PMOS Current Sources */}
+      <div class={`inv-item ${pmosCsRem === 0 ? 'depleted' : ''}`} style={{ flexDirection: 'column', alignItems: 'stretch', cursor: 'default' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
           <div>
-            <div style={{ fontWeight: 700, fontSize: '12px' }}>Current Sources ({csRem} / 4)</div>
+            <div style={{ fontWeight: 700, fontSize: '12px' }}>PMOS Current Sources ({pmosCsRem} / 2)</div>
             <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-              {csRem > 0 ? `${csRem} available (1–4×)` : 'All in use'}
+              {pmosCsRem > 0 ? `${pmosCsRem} remaining (1–4×)` : 'All in use'}
             </div>
           </div>
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: '#b45309', fontWeight: 700 }}>
-            I_SRC
-          </span>
+          <div style={{ width: '34px', height: '34px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <CurrentSourceSvg polarity="pmos" width={32} height={34} label="PMOS constant current source" />
+          </div>
         </div>
         <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginTop: '4px' }}>
-          {nextAvailableCs && (
-            <button type="button" class="btn" style={{ fontSize: '10px', padding: '2px 8px', minHeight: '22px' }} onClick={() => studioStore.placeDevice(nextAvailableCs)}>
+          {nextAvailablePmosCs && (
+            <button
+              type="button"
+              class="btn"
+              style={{ fontSize: '10px', padding: '2px 8px', minHeight: '22px' }}
+              aria-label="Place PMOS Current Source"
+              onClick={() => studioStore.placeDevice(nextAvailablePmosCs)}
+            >
               + Place
             </button>
           )}
-          {activeCs.map((csId) => (
-            <button key={csId} type="button" class="btn" style={removeChipStyle} aria-label={`Remove ${csId}`} onClick={() => studioStore.removeDevice(csId)}>
-              × {csId}
+          {mirpAUsed && (
+            <button type="button" class="btn" style={removeChipStyle} aria-label="Remove mirp_a" onClick={() => studioStore.removeDevice('mirp_a')}>
+              × mirp_a
             </button>
-          ))}
+          )}
+          {mirpBUsed && (
+            <button type="button" class="btn" style={removeChipStyle} aria-label="Remove mirp_b" onClick={() => studioStore.removeDevice('mirp_b')}>
+              × mirp_b
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* NMOS Current Sources */}
+      <div class={`inv-item ${nmosCsRem === 0 ? 'depleted' : ''}`} style={{ flexDirection: 'column', alignItems: 'stretch', cursor: 'default' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: '12px' }}>NMOS Current Sources ({nmosCsRem} / 2)</div>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+              {nmosCsRem > 0 ? `${nmosCsRem} remaining (1–4×)` : 'All in use'}
+            </div>
+          </div>
+          <div style={{ width: '34px', height: '34px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <CurrentSourceSvg polarity="nmos" width={32} height={34} label="NMOS constant current source" />
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginTop: '4px' }}>
+          {nextAvailableNmosCs && (
+            <button
+              type="button"
+              class="btn"
+              style={{ fontSize: '10px', padding: '2px 8px', minHeight: '22px' }}
+              aria-label="Place NMOS Current Source"
+              onClick={() => studioStore.placeDevice(nextAvailableNmosCs)}
+            >
+              + Place
+            </button>
+          )}
+          {mirnAUsed && (
+            <button type="button" class="btn" style={removeChipStyle} aria-label="Remove mirn_a" onClick={() => studioStore.removeDevice('mirn_a')}>
+              × mirn_a
+            </button>
+          )}
+          {mirnBUsed && (
+            <button type="button" class="btn" style={removeChipStyle} aria-label="Remove mirn_b" onClick={() => studioStore.removeDevice('mirn_b')}>
+              × mirn_b
+            </button>
+          )}
         </div>
       </div>
 

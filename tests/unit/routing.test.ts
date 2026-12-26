@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createBlankConfig, createMini555Preset } from '../../src/hardware/presets';
 import { extractNetlist } from '../../src/core/netlist';
-import { routeSignalWires, type PinAnchor } from '../../src/core/wire-router';
+import { buildHoppedHorizontalPath, routeSignalWires, type PinAnchor } from '../../src/core/wire-router';
 import { assignAndBridgeTerminal, autoRouteTerminal } from '../../src/core/bus-autorouter';
 
 describe('Orthogonal Signal Wire Router', () => {
@@ -271,6 +271,37 @@ describe('Double-Wire Prevention & Crossing Bridge Bumps', () => {
     const w2 = res.wires.find((w) => w.label === '2B')!;
     expect(w2).toBeDefined();
     expect(w2.pathD).toContain('A 6 6 0 0 1 366 398');
+  });
+
+  it('clamps close bump arcs cleanly without gaps in buildHoppedHorizontalPath', () => {
+    const d = buildHoppedHorizontalPath(100, 140, 420, [104, 112, 136], 6);
+    expect(d.startsWith('M 100 420')).toBe(true);
+    expect(d.endsWith('140 420')).toBe(true);
+    expect(d).toContain('A ');
+    // Arc near left corner (104) clamps radius <= 5 instead of overflowing left of 100
+    expect(d).toContain('A 5 5 0 0 1 110 420');
+  });
+
+  it('assigns shorter non-adjacent spans to inner tracks and longer spans to outer tracks', () => {
+    const cfg = createMini555Preset();
+    cfg.buses.center_bridges['1A_1B'].closed = false;
+    cfg.buses.center_bridges['3A_3B'].closed = true;
+    cfg.devices.standalone_mosfets.pmos_left.gate = ['1A'];
+    cfg.devices.standalone_mosfets.pmos_right.gate = ['3B'];
+    // Longer net listed first to verify sorter assigns inner track to shorter net
+    const anchors: PinAnchor[] = [
+      { id: 'pad.ua2', node: 'bus:3A', x: 100, y: 260, dir: 'right', bus: '3A', colIndex: 0 },
+      { id: 'pmos_right.gate', node: 'pmos_right.gate', x: 800, y: 260, dir: 'left', bus: '3B', colIndex: 3 },
+      { id: 'pad.ua1', node: 'bus:1A', x: 200, y: 240, dir: 'right', bus: '1A', colIndex: 0 },
+      { id: 'pmos_left.gate', node: 'pmos_left.gate', x: 600, y: 240, dir: 'left', bus: '1A', colIndex: 2 },
+    ];
+    const netBridged = extractNetlist(cfg);
+    const res = routeSignalWires(anchors, cfg, netBridged, 398);
+    const shortWire = res.wires.find((w) => w.label === '1A')!;
+    const longWire = res.wires.find((w) => w.label === '3AB')!;
+    const shortTrackY = shortWire.segments.find((s) => Math.abs(s.y1 - s.y2) < 0.5 && s.y1 >= 390)!.y1;
+    const longTrackY = longWire.segments.find((s) => Math.abs(s.y1 - s.y2) < 0.5 && s.y1 >= 390)!.y1;
+    expect(shortTrackY).toBeLessThan(longTrackY);
   });
 });
 

@@ -69,7 +69,15 @@ export function routeSignalWires(
   let trackSlot = 0;
   let topTrackSlot = 0;
 
-  for (const [netId, group] of byNet.entries()) {
+  // Order nets so shorter horizontal spans claim inner tracks and longer spans claim outer tracks,
+  // avoiding unnecessary crossings between nested lower-channel routes.
+  const orderedNetEntries = [...byNet.entries()].sort(([, a], [, b]) => {
+    const spanA = Math.max(...a.map((p) => p.x)) - Math.min(...a.map((p) => p.x));
+    const spanB = Math.max(...b.map((p) => p.x)) - Math.min(...b.map((p) => p.x));
+    return spanA - spanB;
+  });
+
+  for (const [netId, group] of orderedNetEntries) {
     // Deduplicate co-located anchors (e.g. shared CMOS inverter drain node)
     const unique: PinAnchor[] = [];
     for (const a of group) {
@@ -532,30 +540,53 @@ export function routeSignalWires(
         parts.push(`M ${s.x1} ${s.y1} L ${s.x2} ${s.y2}`);
         return;
       }
-
-      const startX = Math.min(s.x1, s.x2);
-      const endX = Math.max(s.x1, s.x2);
-      const y = s.y1;
-      const sortedBumps = [...bumps].sort((a, b) => a - b);
-
-      let curX = startX;
-      parts.push(`M ${startX} ${y}`);
-      for (const bx of sortedBumps) {
-        const left = Math.max(curX, bx - BUMP_R);
-        const right = Math.min(endX, bx + BUMP_R);
-        if (left > curX) {
-          parts.push(`L ${left} ${y}`);
-        }
-        // Smooth upward semicircular arc (sweep-flag 1 goes clockwise -> over the top from left to right)
-        parts.push(`A ${BUMP_R} ${BUMP_R} 0 0 1 ${right} ${y}`);
-        curX = right;
-      }
-      if (curX < endX) {
-        parts.push(`L ${endX} ${y}`);
-      }
+      parts.push(buildHoppedHorizontalPath(s.x1, s.x2, s.y1, bumps, BUMP_R));
     });
     w.pathD = parts.join(' ');
   });
 
   return { wires, crossings };
+}
+
+/**
+ * Builds an SVG path string for a horizontal segment from (x1, y) to (x2, y)
+ * with smooth upward semicircular hop arcs at each crossing X coordinate.
+ * Clamps arc radii cleanly so adjacent hops or corners never leave gaps.
+ */
+export function buildHoppedHorizontalPath(
+  x1: number,
+  x2: number,
+  y: number,
+  crossingXs: number[],
+  bumpR = 6,
+): string {
+  const startX = Math.min(x1, x2);
+  const endX = Math.max(x1, x2);
+  const filtered = crossingXs
+    .filter((bx) => bx > startX + 2 && bx < endX - 2)
+    .sort((a, b) => a - b);
+
+  if (filtered.length === 0) {
+    return `M ${startX} ${y} L ${endX} ${y}`;
+  }
+
+  const parts: string[] = [`M ${startX} ${y}`];
+  let curX = startX;
+  for (const bx of filtered) {
+    const left = Math.max(curX, bx - bumpR);
+    const right = Math.min(endX, bx + bumpR);
+    const span = right - left;
+    if (span < 2) continue;
+    const r = Math.min(bumpR, Math.round((span / 2) * 10) / 10);
+    if (left > curX) {
+      parts.push(`L ${left} ${y}`);
+    }
+    // Smooth upward semicircular arc (sweep-flag 1 goes clockwise -> over the top from left to right)
+    parts.push(`A ${r} ${r} 0 0 1 ${right} ${y}`);
+    curX = right;
+  }
+  if (curX < endX) {
+    parts.push(`L ${endX} ${y}`);
+  }
+  return parts.join(' ');
 }

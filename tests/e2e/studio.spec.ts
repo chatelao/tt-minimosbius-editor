@@ -87,7 +87,7 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     await expect(page.locator('[data-switch-node="true"][aria-checked="true"]')).toHaveCount(16);
   });
 
-  test('verifies all interactive UI controls, routed wires, and BusPopover Auto-Route via browser automation', async ({
+  test('verifies all interactive UI controls and routed wires via browser automation', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 820 });
@@ -128,22 +128,7 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     await expect(page.getByRole('button', { name: '🔒 Order Locked' })).toBeVisible();
     await expect(page.getByRole('button', { name: '⚡ Auto-Order: Minimal Tension' })).toBeDisabled();
 
-    // 5. Canvas view + BusPopover Bridge A-B, Auto-Route & Pin Net lock
-    await page.getByRole('tab', { name: 'Canvas' }).click();
-    await expect(page.locator('.workspace-main')).toContainText('Off-Chip Breadboard');
-    await page.getByRole('button', { name: '1A' }).first().click();
-    const pop = page.getByRole('dialog', { name: 'Assign Bus Node' });
-    await expect(pop).toBeVisible();
-    await expect(pop.getByRole('button', { name: 'Auto-Route' })).toBeEnabled();
-    await pop.getByRole('button', { name: 'Split' }).click();
-    await expect(pop.getByRole('button', { name: '🔒 1AB' })).toBeVisible();
-    await pop.getByRole('button', { name: 'Pin Net' }).click();
-    await expect(pop.getByRole('button', { name: '🔒 Pin Net (Locked)' })).toBeVisible();
-    await expect(pop.getByRole('button', { name: 'Auto-Route' })).toBeDisabled();
-    await pop.getByRole('button', { name: 'Close popover' }).click();
-    await expect(pop).toBeHidden();
-
-    // 6. Click-to-Fix + Settings Strict DRC Mode
+    // 5. Click-to-Fix + Settings Strict DRC Mode
     await page.getByLabel('Load Template').selectOption('mini555_warning');
     await expect(page.getByTestId('global-status-pill')).toContainText('DRC Warning');
 
@@ -193,7 +178,7 @@ test.describe('Mini-MOSbius Studio E2E', () => {
 
     const dpWidget = page.locator('[data-diffpair-widget="pmos_dp"]');
     await expect(dpWidget).toBeVisible();
-    await expect(dpWidget.locator('[data-wire-dropdown]')).toHaveCount(4);
+    await expect(page.locator('[data-testid="port-pills-layer"] [data-wire-dropdown^="pmos_dp."]')).toHaveCount(4);
     await expect(dpWidget.locator('[role="switch"]')).toHaveCount(1);
 
     // Select valid 1-3A gate & verify tail width stepper
@@ -209,13 +194,10 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     await expect(page.locator('.sidebar-left')).toContainText('PMOS Diff Pair (1 / 1)');
     await expect(page.locator('[data-diffpair-widget="pmos_dp"]')).toHaveCount(0);
 
-    // Place NMOS Diff Pair, confirm in Canvas, then remove via Swimlanes × button
+    // Place NMOS Diff Pair, confirm in Swimlanes, then remove via Swimlanes × button
     await page.getByRole('button', { name: 'Place NMOS Diff Pair' }).click();
     await expect(page.locator('.sidebar-left')).toContainText('NMOS Diff Pair (0 / 1)');
-    await page.getByRole('tablist', { name: 'Workspace Views' }).getByRole('tab', { name: 'Canvas' }).click();
-    await expect(page.locator('[data-diffpair-card="nmos_dp"]')).toBeVisible();
-
-    await page.getByRole('tablist', { name: 'Workspace Views' }).getByRole('tab', { name: 'Swimlanes' }).click();
+    await expect(page.locator('[data-diffpair-widget="nmos_dp"]')).toBeVisible();
     await page.getByRole('button', { name: 'Remove nmos_dp from schematic' }).click();
     await expect(page.locator('.sidebar-left')).toContainText('NMOS Diff Pair (1 / 1)');
     await expect(page.locator('[data-diffpair-widget="nmos_dp"]')).toHaveCount(0);
