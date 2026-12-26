@@ -1,9 +1,11 @@
 import type { JSX } from 'preact';
+import { useState } from 'preact/hooks';
 import { getActiveStageBlocks } from '../../core/auto-order';
 import { buildHoppedHorizontalPath, routeSignalWires, type BoxObstacle, type PinAnchor } from '../../core/wire-router';
 import type { BusId } from '../../core/types';
 import { studioStore, type StudioDerivedState } from '../../core/store';
 import { getPcbPinLabel, getLegalBusesForTerminal, type AnalogUaPin } from '../../hardware/hardware-map';
+import { DEVICE_DND_MIME } from '../InventorySidebar';
 import { getBusLineHex, getRowFromBus } from '../symbols/busColors';
 
 interface SwimlanesViewProps {
@@ -180,11 +182,65 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
     return { displayLabel, selectW, pillW };
   };
 
+  const [isDragOver, setIsDragOver] = useState(false);
+
+  const PLACEABLE_IDS = new Set([
+    'ota_5t',
+    'pmos_dp',
+    'nmos_dp',
+    'pmos_left',
+    'pmos_right',
+    'nmos_left',
+    'nmos_right',
+    'mirp_a',
+    'mirp_b',
+    'mirn_a',
+    'mirn_b',
+  ]);
+
+  const dropHandlers = {
+    onDragOver: (e: DragEvent) => {
+      const types = e.dataTransfer?.types;
+      if (types && (types.includes(DEVICE_DND_MIME) || types.includes('text/plain'))) {
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        if (!isDragOver) setIsDragOver(true);
+      }
+    },
+    onDragLeave: (e: DragEvent) => {
+      const nextTarget = e.relatedTarget as Node | null;
+      const cur = e.currentTarget as HTMLElement | null;
+      if (!cur || !nextTarget || !cur.contains(nextTarget)) {
+        setIsDragOver(false);
+      }
+    },
+    onDrop: (e: DragEvent) => {
+      const deviceId =
+        e.dataTransfer?.getData(DEVICE_DND_MIME) || e.dataTransfer?.getData('text/plain') || '';
+      setIsDragOver(false);
+      if (PLACEABLE_IDS.has(deviceId)) {
+        e.preventDefault();
+        studioStore.placeDevice(deviceId);
+      }
+    },
+  };
+
   if (orderedIds.length === 0) {
     return (
-      <div class="panel-card" style={{ textAlign: 'center', padding: '44px' }}>
-        No active devices placed. Pick a template from <strong>Templates ▾</strong> or place silicon from the left
-        Singleton Silicon Inventory.
+      <div
+        class="panel-card"
+        data-testid="schematic-drop-zone"
+        {...dropHandlers}
+        style={{
+          textAlign: 'center',
+          padding: '44px',
+          border: isDragOver ? '2px dashed var(--accent-primary)' : undefined,
+          background: isDragOver ? '#eff6ff' : undefined,
+          transition: 'background 120ms ease, border-color 120ms ease',
+        }}
+      >
+        No active devices placed. Pick a template from <strong>Templates ▾</strong>, or{' '}
+        <strong>double-click / drag</strong> silicon from the left Singleton Silicon Inventory.
       </div>
     );
   }
@@ -1089,7 +1145,17 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
   return (
     <div
       class="panel-card"
-      style={{ padding: '10px', overflowX: 'auto', marginBottom: 0, background: '#ffffff' }}
+      data-testid="schematic-drop-zone"
+      {...dropHandlers}
+      style={{
+        padding: '10px',
+        overflowX: 'auto',
+        marginBottom: 0,
+        background: isDragOver ? '#eff6ff' : '#ffffff',
+        outline: isDragOver ? '2px dashed var(--accent-primary)' : undefined,
+        outlineOffset: '-2px',
+        transition: 'background 120ms ease',
+      }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
         <strong style={{ fontSize: '12px' }}>

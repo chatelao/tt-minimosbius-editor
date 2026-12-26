@@ -171,8 +171,11 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     await expect(page.locator('.sidebar-left')).toContainText('PMOS Diff Pair (1 / 1)');
     await expect(page.locator('.sidebar-left')).toContainText('NMOS Diff Pair (1 / 1)');
 
-    // Place PMOS Diff Pair from left menu
-    await page.getByRole('button', { name: 'Place PMOS Diff Pair' }).click();
+    // No "+ Place" buttons remain in the left menu
+    await expect(page.locator('.sidebar-left').getByRole('button', { name: /Place/i })).toHaveCount(0);
+
+    // Place PMOS Diff Pair via double-click
+    await page.locator('[data-inventory-item="pmos_dp"]').dblclick();
     await expect(page.locator('.sidebar-left')).toContainText('PMOS Diff Pair (0 / 1)');
     await expect(page.locator('.sidebar-left')).toContainText('NMOS Diff Pair (1 / 1)');
 
@@ -194,8 +197,8 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     await expect(page.locator('.sidebar-left')).toContainText('PMOS Diff Pair (1 / 1)');
     await expect(page.locator('[data-diffpair-widget="pmos_dp"]')).toHaveCount(0);
 
-    // Place NMOS Diff Pair, confirm in Swimlanes, then remove via Swimlanes × button
-    await page.getByRole('button', { name: 'Place NMOS Diff Pair' }).click();
+    // Place NMOS Diff Pair via drag-and-drop onto schematic, then remove via Swimlanes × button
+    await page.locator('[data-inventory-item="nmos_dp"]').dragTo(page.getByTestId('schematic-drop-zone'));
     await expect(page.locator('.sidebar-left')).toContainText('NMOS Diff Pair (0 / 1)');
     await expect(page.locator('[data-diffpair-widget="nmos_dp"]')).toBeVisible();
     await page.getByRole('button', { name: 'Remove nmos_dp from schematic' }).click();
@@ -291,5 +294,34 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     page.once('dialog', (d) => d.accept());
     await page.getByRole('button', { name: 'Clear Matrix' }).click();
     await expect(templateSelect).toHaveValue('blank');
+  });
+
+  test('Simulation tab renders Kennkurven DC, Oscilloscope Tran, and CMOS5L process deck', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+    await page.getByRole('tablist', { name: 'Workspace Views' }).getByRole('tab', { name: 'Simulation' }).click();
+
+    // Plot SVG renders active traces immediately on Mini-555
+    const plot = page.getByTestId('sim-plot-svg');
+    await expect(plot).toBeVisible();
+    expect(await plot.locator('[data-sim-trace]').count()).toBeGreaterThanOrEqual(2);
+    await expect(page.getByTestId('sim-kpi-bar')).toContainText('Solve:');
+
+    // Capture screenshot of Mini-555 transient oscilloscope simulation
+    await page.screenshot({ path: 'test-results/sim-mini555-verify.png' });
+
+    // Switch Process Deck to CMOS5L (5.0V)
+    await page.getByLabel('Simulation Process Deck').selectOption('cmos5l_5v0');
+    await expect(page.locator('.workspace-main')).toContainText('CMOS5L (5.0V)');
+
+    // Switch to CMOS Inverter template -> auto-configures Kennkurven (DC) VTC
+    await page.getByLabel('Load Template').selectOption('cmos_inverter');
+    await expect(page.getByRole('tab', { name: 'Kennkurven (DC)' })).toHaveAttribute('aria-selected', 'true');
+    expect(await plot.locator('[data-sim-trace]').count()).toBeGreaterThanOrEqual(1);
+    await expect(page.getByTestId('sim-kpi-bar')).toContainText('Peak |Gain|:');
+
+    // Toggle to Oscilloscope (Tran)
+    await page.getByRole('tab', { name: 'Oscilloscope (Tran)' }).click();
+    await expect(page.getByTestId('sim-kpi-bar')).toContainText('V_pp:');
   });
 });

@@ -15,6 +15,7 @@ import { InventorySidebar } from './InventorySidebar';
 import { PrintSheet } from './PrintSheet';
 import { RightInspector } from './RightInspector';
 import { CrossbarView } from './views/CrossbarView';
+import { SimulationView } from './views/SimulationView';
 import { SwimlanesView } from './views/SwimlanesView';
 
 const HEX_HASH_RE = /^#?(?:0x)?([0-9a-fA-F]{48})$/;
@@ -269,6 +270,15 @@ export function AppShell() {
             >
               Crossbar
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === 'simulation'}
+              class={`tab-btn ${activeView === 'simulation' ? 'active' : ''}`}
+              onClick={() => studioStore.setView('simulation')}
+            >
+              Simulation
+            </button>
           </div>
 
           {activeView === 'swimlanes' && (
@@ -352,11 +362,11 @@ export function AppShell() {
             }}
           >
             <option value="" disabled>Templates ▾</option>
+            <option value="blank">Blank Matrix</option>
             <optgroup label="Core & Utility">
               <option value="mini555">Mini-555 Oscillator (DRC OK)</option>
               <option value="mini555_warning">Mini-555 (DRC Warning Demo)</option>
               <option value="cmos_inverter">CMOS Inverter 1×/1× (Fig. 1)</option>
-              <option value="blank">Blank Matrix</option>
             </optgroup>
             {BITSTREAM_EXAMPLE_GROUPS.map((group) => (
               <optgroup key={group} label={group}>
@@ -407,6 +417,7 @@ export function AppShell() {
         <main id="main-content" class="workspace-main" tabIndex={-1} aria-label={`${activeView} workspace`}>
           {activeView === 'swimlanes' && <SwimlanesView state={state} />}
           {activeView === 'crossbar' && <CrossbarView state={state} />}
+          {activeView === 'simulation' && <SimulationView state={state} />}
         </main>
 
         {showRight && <RightInspector state={state} />}
