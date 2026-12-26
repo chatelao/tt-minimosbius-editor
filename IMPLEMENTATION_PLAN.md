@@ -750,6 +750,9 @@ Four orthogonal pre-attentive channels:
 | **5** | **Swimlanes & Minimal-Tension Solver** | `auto-order.ts` exact branch-and-bound (`N ≤ 9`), `SwimlanesView.tsx` (dot/no-dot CMOS, side/bus-filtered dropdowns, hardwired `ua[0]` tail, optional pull-up slot, FLIP + `Lock Order`). | Phase 2 | Solver matches brute-force optimum on all randomized `N ≤ 9` cases in `< 1 ms`. |
 | **6** | **Bus Popover, Pinning & Click-to-Fix** | `BusPopover.tsx` (viewport-aware, Bridge A-B toggle, `R_on` hops, `Pin Net (Locked)`), inline green linear width steppers (`1–4×` / `2–8×`), Click-to-Fix UI. | Phases 3–5 | Popover never overlaps anchor; bridge toggle updates all views atomically; Click-to-Fix preview/apply/undo verified. |
 | **7** | **QA, A11y, Perf & Single-File Packaging** | Playwright E2E suite, keyboard/ARIA audit, `prefers-reduced-motion`, offline single-file smoke test (`dist/index.html`). | Phases 0–6 | All unit, property, golden, and E2E tests pass; offline bundle loads with 0 console errors. |
+| **8 (Batch 1)** | **Swimlanes Rendering v2.1 & Split Current Sources** | Split P-/N-Current Source inventory tiles + `CurrentSourceSvg`, overhanging breadboard pin boxes, zero-gap pill tucking, hopped gray `IBIAS` paths, span-ordered tracks, extended stage auto-flip (`f240089`). | Phase 7 | **Completed (`f240089`)** — 71 unit tests + 9 Playwright E2E tests green; 0 crossings on Mini-555. |
+| **9 (Batch 2)** | **Interactive Websimulation (`Kennkurven` & `Signalgeneratoren`)** | Native TypeScript all-region EKV v2.6 MNA analog engine (`CMOS5L 5.0V`, `SKY130 3.3V`, `GF180mcu 5.0V`), per-pad SMU/waveform generators (`ua[0..5]`), family-of-curves DC sweeps, transient oscilloscope, `.spice`/`.csv` export (**§16**). | Batch 1 | `< 20 ms` DC/transient solves, offline `file://` single-file `< 550 KB`, physics unit tests + E2E green. |
+| **10 (Batch 3)** | **Hardware WebSerial `Flash to Board`** | Real WebSerial RP2040 Tiny Tapeout bridge transport in `flash-transport.ts` (`ctrl[191]` MSB-first shift with `enable=0`, latch & readback verify) + connection/progress UI in `RightInspector.tsx`. | Batch 2 | Fail-closed `flashable` gate preserved; live serial shift & readback verified. |
 
 ---
 
@@ -855,3 +858,208 @@ Helium should implement the following 5 targeted upgrades without breaking any e
   - Assert inline wire dropdowns are attached directly to pin stubs with **no** duplicate `[1A ▾] [1A]` sibling pills.
   - Assert clicking `Auto-Route` inside `BusPopover` assigns a legal, DRC-clean bus while leaving `Pin Net (Locked)` terminals untouched.
   - Assert zero console errors (including zero `/favicon.ico` 404s) and zero bounding-box collisions among Crossbar SVG `<text>` header elements.
+
+---
+
+## 16. Batch 2 — Interactive Websimulation: `Kennkurven` & `Signalgeneratoren` (In-Depth Plan & Brief for Helium)
+
+> **Critical-Path Target:** `MINI-MOSBIUS CMOS5L` — Websimulation (*Kennkurven* + *Signalgeneratoren*)
+> **Status:** `PLAN REVIEWED & LOCKED FOR HELIUM IMPLEMENTATION` (Batch 1 completed in `f240089`)
+> **Non-Regression Rule:** Zero breaking changes to the 192-bit RTL map, golden 48-char hex vectors (`4f0000007020000004000000000000000120080800844034`), `minimosbius-config-0.5.schema.json` required fields, URL `#<hex48>` anchor sync, or the offline `file://` single-file `dist/index.html` invariant.
+
+---
+
+### 16.1 Key Architectural Decision: Native TypeScript EKV/MNA Engine + `.spice` Deck Exporter (Why Not WASM `ngspice`)
+
+An in-depth audit of `vite.config.ts` (`vite-plugin-singlefile`) and `tests/e2e/studio.spec.ts` (`Offline single-file dist/index.html loads with zero network requests` via `file://`) uncovered **three hard deployment blockers** with third-party WebAssembly `ngspice` packages (such as `eecircuit-engine`):
+1. **Single-File Bundle Bloat:** Base64-inlining a `4–6 MB` Emscripten `.wasm` binary bloats `dist/index.html` from `447 KB` (`127 KB` gzip) to `> 6.5 MB`, breaking the `< 200 KB` gzipped single-file target (§13).
+2. **`file://` Origin & GitHub Pages Restrictions:** `file://` origins in Chromium block `fetch()` of relative WASM assets and relative `new Worker(...)` URLs (`SecurityError` / CORS), and neither `file://` nor GitHub Pages provides `Cross-Origin-Opener-Policy` / `SharedArrayBuffer`.
+3. **Tiny Bounded Matrix Size on `tt_um_tnt_mosbius`:** Even with every singleton silicon block, all `12` bus segments, `6` analog pads, internal bias/tail nodes, and off-chip passives active simultaneously, the Modified Nodal Analysis (MNA) system has **at most $N \le 36$ unknowns**!
+
+**Chosen Architecture for Helium:**
+1. **Self-Contained TypeScript All-Region EKV v2.6 MNA Solver (`src/core/sim/`):**
+   - Zero external runtime npm dependencies; adds `< 30 KB` raw (`< 10 KB` gzip) to `dist/index.html`.
+   - Runs 100% identically in Vitest (Node), GitHub Pages (`https://`), and offline `file://` bundles.
+   - Solves a `101`-point DC sweep in `< 5 ms` and a `1500`-step adaptive transient waveform in `< 20 ms` directly in `Float64Array` memory (no Web Worker required, while guarding with a `250 ms` wall-clock abort budget).
+2. **Standard SPICE Netlist Exporter (`src/core/sim/spice-exporter.ts`):**
+   - Generates a human-readable, `ngspice` / `Xyce` / `xschem`-compatible `.spice` (`.cir`) deck reflecting the exact active switch resistances, device $W/L$ & `m=` multipliers, bench Signal Generators, and `.dc` / `.tran` cards for external PDK cross-verification (`CMOS5L`, `SKY130`, `GF180mcu`).
+
+---
+
+### 16.2 Five Silicon-Truth Traps Identified in Review (Helium Must Follow)
+
+| # | Trap / Pitfall | Why Naive Implementations Fail | Mandatory Design in Batch 2 |
+| :---: | :--- | :--- | :--- |
+| **T1** | **`ua[0]` (`IBIAS`) Polarity & Master Bias Topology** | Wiring `ua[0]` directly as a voltage node to PMOS current-source gates (`mirp_*`, `pmos_dp.tail`) inverts or shuts off PMOS mirrors when `ua[0]` is biased at $+0.75\,\text{V}$, and pulling `I_BIAS` *out* of `ua[0]` drives `ua[0]` negative! | Model the real on-chip bias master (§16.4.2): diode-connected NMOS $M_{\text{ref,N}}$ ($1\times, W=10\,\mu\text{m}, L=1\,\mu\text{m}$, drain=gate=`nmos_global_bias`=`ua[0]`, source=`VGND`) + internal $1:1$ NMOS transfer FET feeding diode-connected PMOS $M_{\text{ref,P}}$ ($1\times, W=30\,\mu\text{m}, L=1\,\mu\text{m}$, drain=gate=`pmos_global_bias`, source=`VAPWR`). External `I_BIAS` on `ua[0]` **injects current into `ua[0]` toward `VGND`** (or via $R_{\text{bias}}$ to `VAPWR`). |
+| **T2** | **4-Terminal Bulk Effect ($V_{SB} \neq 0$) & Source-Drain Symmetry** | 3-terminal $V_{GS}$-only Level-1 FET models fail on `Lab 1: NMOS I-V & Body Effect`, Source Followers, Cascodes, Diff Pairs, and bidirectional `tt_transmission_gate` switches (where $V_D$ and $V_S$ swap!). | Every MOSFET must be stamped as a **4-terminal bulk-referenced EKV v2.6 device** ($D, G, S, B$) with **NMOS bulk fixed to `VGND` ($0\,\text{V}$)** and **PMOS bulk fixed to `VAPWR` ($V_{\text{DD}}$)**, inherently symmetric in $V_S \leftrightarrow V_D$ ($I_D = I_F - I_R$) and smooth ($C^\infty$) across subthreshold, moderate, and strong inversion. |
+| **T3** | **Crossbar Transmission-Gate $R_{\text{on}}$ & Parasitic Capacitances** | Ideal $0\,\Omega$ switch collapsing creates singular voltage-source loops, hides multi-hop $R_{\text{on}}$ drop, and produces zero-delay algebraic loops that prevent Ring Oscillators (`ex20_ring_vco`) from oscillating. | Stamp every closed crossbar switch (`170` switches) as a finite conductance $G_{\text{sw}} = 1 / R_{\text{on,sw}}$ (with PDK-specific $R_{\text{on,sw}}$), include intrinsic MOSFET capacitances ($C_{gs}, C_{gd}, C_{gb}, C_{sb}, C_{db}$) + realistic bus/pad parasitics ($C_{\text{bus}} = 0.15\,\text{pF}$, $C_{\text{pad}} = 1.5\,\text{pF}$), and add $G_{\min} = 10^{-12}\,\text{S}$ to `VGND` on every non-datum node. |
+| **T4** | **Mini-555 Relaxation Oscillator Hysteresis Physics** | With the golden Mini-555 bitstream (`4f00...4034`), `left.gate = 1A (IN+)`, `right.gate = 3AB (IN-)`, `right.drain = 2AB (out+)`, inverter `2A -> 6AB`, discharge `nmos_right` (`gate=6B, drain=4B/ua[5]`). Tying `ua[5]` to `IN+` (`ua[1]`) against a *static* DC threshold on `IN-` (`ua[2]`) has positive DC latch polarity or zero hysteresis, settling to a static DC point instead of oscillating! | **Never mutate `createMini555Preset()`'s golden hex.** Instead, provide two verified Simulation Bench presets for Mini-555 (§16.5.3): **(a) Hysteretic Astable Oscillator Bench** (timing $R_{\text{ext}}=100\,\text{k}\Omega, C_{\text{ext}}=10\,\text{nF}$ + `ua[5]` discharge on inverting pad `ua[2]`, and 3-resistor Schmitt feedback $R_1, R_2, R_H$ from `VAPWR`/`VGND`/`ua[4]` (`2AB`) on non-inverting pad `ua[1]`, producing continuous astable oscillation on the exact golden hex!), and **(b) Comparator + Open-Drain Ramp Test Bench** (triangle ramp on `ua[1]`, DC threshold on `ua[2]`, pull-up load on `ua[5]`). |
+| **T5** | **JSON Schema & URL Hash Non-Regression** | Adding new top-level keys to `MiniMosbiusConfig` fails `minimosbius-config-0.5.schema.json` (`additionalProperties: false` at root), breaking `tests/unit/core.test.ts` and `samples-50.ts`. | Keep `MiniMosbiusConfig` root keys untouched! Extend `ViewMode` to `'swimlanes' \| 'crossbar' \| 'simulation'` (`studio_ui` allows arbitrary object properties in the schema) and hold live `SimBenchConfig` + `SimResult` in a dedicated reactive slice on `StudioStore` (optionally mirrored under `studio_ui.sim_bench` if non-intrusive, without affecting 48-char hex URL hashes). |
+
+---
+
+### 16.3 Proposed Module Layout (`src/core/sim/` & `src/components/views/`)
+
+```text
+src/
+├── core/
+│   ├── sim/
+│   │   ├── types.ts              # SimProcessDeckId, PadStimulus, OffchipLink, DcSweepSpec, TranSpec, SimTrace, SimResult
+│   │   ├── models.ts             # Calibrated CMOS5L (5.0V), SKY130 (3.3V), GF180mcu (5.0V) decks + 4-terminal EKV v2.6 MOSFET evaluator
+│   │   ├── circuit-builder.ts    # Compiles MiniMosbiusConfig + SimBenchConfig -> compact MNA StampGraph (active devices, switches, bias master, pads)
+│   │   ├── mna-solver.ts         # Float64 LU solver, damped Newton-Raphson + Gmin/source stepping, DC sweep (1D & 2D family), adaptive Trap/BE transient
+│   │   ├── presets-bench.ts      # autoConfigureSimBench(config, templateId) -> ready-to-run Signalgeneratoren & Kennkurven setups for all templates/labs
+│   │   └── spice-exporter.ts     # Exports standard ngspice/Xyce .spice deck & .csv waveform tables
+├── components/
+│   └── views/
+│       ├── SimulationView.tsx    # View 3: Signalgeneratoren bench + Sweep/Scope controls + KPI readout bar + DRC safety banner
+│       └── SimPlotSvg.tsx        # Zero-dependency declarative SVG dual-axis chart (Kennkurven families, transient scope, C1/C2 delta cursors)
+└── tests/
+    └── unit/
+        └── sim.test.ts           # Physics, mirror ratio, VTC, Kennlinienschar, 5T-OTA follower, ring/relaxation oscillator, and SPICE export tests
+```
+
+---
+
+### 16.4 Analog Simulation Engine Specification
+
+#### 16.4.1 Three Selectable Process Model Decks (`src/core/sim/models.ts`)
+
+Support three calibrated compact analog decks (`SimProcessDeckId = 'cmos5l_5v0' | 'sky130_3v3' | 'gf180mcu_5v0'`):
+
+| Parameter | `cmos5l_5v0` (CMOS5L · 5.0 V) | `sky130_3v3` (SKY130 · 3.3 V) | `gf180mcu_5v0` (GF180mcu · 5.0 V) | Units / Role |
+| :--- | :---: | :---: | :---: | :--- |
+| **`vdd`** (`VAPWR`) | `5.0` | `3.3` | `5.0` | Supply rail voltage ($\text{V}$) |
+| **`vtoN` / `vtoP`** | `+0.72` / `-0.78` | `+0.68` / `-0.75` | `+0.70` / `-0.76` | Zero-bias threshold voltage ($\text{V}$) |
+| **`kpN` / `kpP`** | `145e-6` / `48e-6` | `170e-6` / `56e-6` | `155e-6` / `52e-6` | Transconductance $\mu C_{ox}$ ($\text{A/V}^2$) — note $3:1$ PMOS/NMOS $W$ ratio on die (`30 µm` vs `10 µm`) yields matched $\beta_p \approx \beta_n$! |
+| **`n0N` / `n0P`** | `1.32` / `1.36` | `1.35` / `1.38` | `1.33` / `1.36` | Subthreshold slope factor $n$ ($U_T = 25.85\,\text{mV}$ at $300\,\text{K}$) |
+| **`gammaN` / `gammaP`** | `0.45` / `0.48` | `0.40` / `0.42` | `0.44` / `0.46` | Body-effect parameter $\gamma$ ($\text{V}^{1/2}$), $2\phi_F = 0.70\,\text{V}$ |
+| **`lambdaN` / `lambdaP`** (`@ L=0.5µm`) | `0.045` / `0.055` | `0.060` / `0.075` | `0.048` / `0.058` | Channel-length modulation ($\text{V}^{-1}$), scaled by $0.5\,\mu\text{m} / L_{\mu\text{m}}$ (so $L=1\,\mu\text{m}$ mirrors have $2\times$ higher $r_o$!) |
+| **`cox`** | `4.6e-3` | `6.9e-3` | `4.4e-3` | Gate oxide capacitance ($\text{F/m}^2$) for $C_{gs}, C_{gd}, C_{gb}$ |
+| **`rOnSwitch`** | `180` | `220` | `160` | Closed transmission-gate switch resistance ($\Omega$) |
+
+- **Default Sync Rule:** Switching the header `PDK Target` to `sky130` selects `sky130_3v3`; switching to `gf180mcu` selects `gf180mcu_5v0`; users can explicitly select **`CMOS5L (5.0V)`** (or override any deck) in the Simulation toolbar without invalidating the YAML `pdk_target` enum.
+
+#### 16.4.2 Continuous All-Region 4-Terminal EKV v2.6 Stamp (`models.ts`)
+
+For an NMOS with terminal voltages $(V_D, V_G, V_S, V_B)$ (for PMOS, negate all voltages relative to $V_B = V_{\text{APWR}}$ and negate terminal currents):
+1. **Effective geometry & specific current:**
+   $$W_{\text{eff}} = W_{\text{unit}} \cdot \text{mult}, \qquad \beta = K_P \frac{W_{\text{eff}}}{L}, \qquad I_S = 2\,n\,\beta\,U_T^2$$
+2. **Pinch-off voltage (including body effect):**
+   $$V_{GB} = V_G - V_B, \qquad V_P = \frac{V_{GB} - V_{T0}}{n} - \frac{\gamma}{n}\left(\sqrt{\max(0.1,\, 2\phi_F + V_{SB,\text{eff}})} - \sqrt{2\phi_F}\right)$$
+   (Or full bulk-referenced EKV pinch-off $V_P(V_{GB})$ so $I_F$ depends purely on $(V_P - V_{SB})$ and $I_R$ depends purely on $(V_P - V_{DB})$, preserving exact $S \leftrightarrow D$ symmetry!).
+3. **Smooth $C^\infty$ inversion function (numerically overflow-safe):**
+   $$\mathcal{F}(u) = \left[\ln\left(1 + e^{u/2}\right)\right]^2 = \begin{cases} \left(u/2 + \ln(1 + e^{-u/2})\right)^2 & u > 0 \\ \left[\ln(1 + e^{u/2})\right]^2 & u \le 0 \end{cases}$$
+   $$i_f = \mathcal{F}\!\left(\frac{V_P - V_{SB}}{U_T}\right), \qquad i_r = \mathcal{F}\!\left(\frac{V_P - V_{DB}}{U_T}\right)$$
+4. **Channel current & smooth effective $V_{DS}$ channel-length modulation:**
+   $$V_{DS} = V_D - V_S, \qquad V_{DS,\text{mag}} = \sqrt{V_{DS}^2 + 10^{-6}}, \qquad I_D = I_S\,(i_f - i_r)\,\left(1 + \lambda_{\text{eff}}\,V_{DS,\text{mag}}\right)$$
+5. **Exact Analytical Jacobian ($g_m, g_{ds}, g_{mb}$):**
+   Compute exact analytical partial derivatives $\frac{\partial I_D}{\partial V_G}, \frac{\partial I_D}{\partial V_D}, \frac{\partial I_D}{\partial V_S}, \frac{\partial I_D}{\partial V_B}$ (verified against finite differences to `< 1e-7` in unit tests!) and stamp the companion linearized Norton current source + $4 \times 4$ conductance matrix into MNA at every Newton-Raphson step.
+6. **Intrinsic & Parasitic Capacitances (for Transient MNA):**
+   - Total gate oxide cap $C_{ox,\text{tot}} = C_{ox} W_{\text{eff}} L$:
+     $$C_{gs} = \frac{2}{3} C_{ox,\text{tot}} \frac{i_f}{i_f + 1} + C_{\text{ov}} W_{\text{eff}}, \qquad C_{gd} = \frac{2}{3} C_{ox,\text{tot}} \frac{i_r}{i_r + 1} + C_{\text{ov}} W_{\text{eff}}$$
+   - Junction caps $C_{sb0}, C_{db0} \propto W_{\text{eff}}$, plus `0.15 pF` per active bus segment (`bus:1A..6B`) and `1.5 pF` per connected package pad (`ua[0..5]`).
+
+#### 16.4.3 Physical Silicon Device Table (`circuit-builder.ts`)
+
+| Silicon Block | Internal FETs Stamped | Unit $W / L$ (§3.3 `xschem`) | Active Multiplier | Internal Nodes & Hardwired Ties |
+| :--- | :--- | :---: | :---: | :--- |
+| **On-Chip Bias Master** | $M_{\text{ref,N}}$ (diode), $M_{\text{xfer,N}}$, $M_{\text{ref,P}}$ (diode) | N: `10µm / 1.0µm`<br/>P: `30µm / 1.0µm` | Fixed `1×` | `ua[0]` = `nmos_global_bias`; internal node `pmos_global_bias` |
+| **`ota_5t`** | `M_inL`, `M_inR` (NMOS)<br/>`M_loadL`, `M_loadR` (PMOS)<br/>`M_tail` (NMOS) | In: `10µm / 0.5µm`<br/>Load: `30µm / 0.5µm`<br/>Tail: `10µm / 1.0µm` | In/Load: `4×`<br/>Tail: `2,4,6,8×` | Shared load gate `ota_mirror_gate`; common source `ota_tail`; `left_diode_tie` (`ctrl[190]`) & `right_diode_tie` (`ctrl[191]`) via $R_{\text{on,sw}}$ |
+| **`pmos_dp` / `nmos_dp`** | `M_inL`, `M_inR` + `M_tail` | P-In: `30µm / 0.5µm`<br/>N-In: `10µm / 0.5µm`<br/>Tail: `30` or `10µm / 1.0µm` | In: `4×`<br/>Tail: `2,4,6,8×` | Common source `dp_itail`; `rail_bypass` (`ctrl[171]`/`175`) ties `dp_itail` to `VAPWR`/`VGND` via $R_{\text{on,sw}}$ |
+| **`pmos_left/right`** | `1×` PMOS each | `30µm / 0.5µm` | `1,2,3,4×` | `vdd_tie` (`ctrl[158]`/`159`) ties `S` to `VAPWR` via $R_{\text{on,sw}}$ |
+| **`nmos_left/right`** | `1×` NMOS each | `10µm / 0.5µm` | `1,2,3,4×` | `gnd_tie` (`ctrl[187]`/`186`) ties `S` to `VGND` via $R_{\text{on,sw}}$ |
+| **`mirp_a/b`, `mirn_a/b`** | `1×` PMOS or NMOS each | P: `30µm / 1.0µm`<br/>N: `10µm / 1.0µm` | `1,2,3,4×` | Source at `VAPWR`/`VGND`; gate on `pmos_global_bias` / `nmos_global_bias` |
+
+#### 16.4.4 Numerical MNA Solver Guarantees (`mna-solver.ts`)
+
+1. **Voltage-Source Stamp & Pad Current Readout:**
+   - Independent voltage sources (`VAPWR`, `SMU-V` / waveform generators with $R_s = 0$, or Norton equivalent when $R_s \ge 1\,\Omega$) expose exact branch current $I(\text{ua}[k])$ (positive = current flowing **into** the chip pin, matching standard semiconductor bench SMU convention: NMOS drain sinks $+I_D > 0$!).
+2. **Convergence Safeguards:**
+   - Per-iteration MOSFET terminal voltage step limiting (`limitMosStep`: clamp $|\Delta V_{GS}|, |\Delta V_{DS}| \le 0.25\,\text{V}$).
+   - Fallback ladder on difficult bias points: Direct NR (`60` iters) $\to$ **Gmin Stepping** ($10^{-6} \to 10^{-12}\,\text{S}$, `5` log steps) $\to$ **Source Stepping** ($\alpha = 0.1 \to 1.0$, `10` steps).
+   - Convergence tolerance: $\|\Delta V\|_\infty < 10^{-6}\,\text{V}$ and $\|\Delta I\|_\infty < 10^{-10}\,\text{A}$.
+3. **Transient Integration:**
+   - Step `0`: DC operating point (or `.ic` initial capacitor voltages, e.g. $V_{C,\text{init}} = 0\,\text{V}$ so RC oscillators start charging cleanly from $t = 0$!).
+   - Step `1`: Backward Euler (damps initial discontinuity); Steps `2..K`: Trapezoidal rule with adaptive $\Delta t$ (shrink $\times 0.5$ if NR $> 18$ iterations or $|\Delta V_{\text{node}}| > 0.35\,\text{V}$; grow $\times 1.5$ if NR $\le 5$ iterations).
+
+---
+
+### 16.5 `Signalgeneratoren` & `Kennkurven` Feature Specification
+
+#### 16.5.1 Signalgeneratoren (Per-Pad Bench Instruments on `ua[0..5]`)
+
+- **`ua[0]` (`IBIAS` Reference Bias Unit):**
+  - `Current Inject (I_BIAS → ua[0])`: `0.1 µA .. 250 µA` (default **`10 µA`**)
+  - `Bias Resistor to VAPWR (R_bias)`: `10 kΩ .. 2 MΩ` (default **`220 kΩ`**)
+  - `Direct Voltage (V_BIAS)`: `0.0 V .. VAPWR`
+- **`ua[1..5]` (`1A`, `3A`, `5A`, `2B`, `4B` Multi-Mode Pad Channels):**
+  - **`Hi-Z / Probe`:** Measures $V(\text{ua}[k])$, with optional passive load (`Open`, `R_load → VGND`, `R_load → VAPWR`, `C_load → VGND`, `R || C`).
+  - **`DC Voltage (SMU-V)`:** Constant $V_{\text{DC}}$ (`0 .. VAPWR`), series resistance $R_s$ (default `1 Ω`), live current ammeter $I(\text{ua}[k])$.
+  - **`DC Current (SMU-I)`:** Constant current source/sink (`-500 µA .. +500 µA`).
+  - **`Sine`:** $V_{\text{offset}}$, $V_{\text{amp}}$, frequency $f$ (`10 Hz .. 5 MHz`), phase $\phi$, $R_s$.
+  - **`Square / Clock`:** $V_{\text{low}}$, $V_{\text{high}}$, frequency $f$, duty cycle (`5% .. 95%`), rise/fall time $t_r$.
+  - **`Triangle / Ramp`:** $V_{\text{low}}$, $V_{\text{high}}$, frequency $f$, symmetry (`0%..100%` — `100%` = sawtooth ramp).
+  - **`Pulse / Step`:** $V_1 \to V_2$, delay $t_d$, rise time $t_r$, pulse width $t_w$.
+- **Virtual Off-Chip Breadboard Passives (`OffchipLink[]`):**
+  - Editable list of external passives (`R`, `C`, or `Wire`) connected between any pair of `{VAPWR, VGND, ua[1], ua[2], ua[3], ua[4], ua[5]}` (auto-hydrated from `config.offchip_breadboard.components`, with `+ Add R / C / Jumper` and initial capacitor voltage $V_{C0}$).
+
+#### 16.5.2 Kennkurven (DC Sweep & Family-of-Curves Analyzer)
+
+- **Primary X-Axis Sweep (`SweepSource`):**
+  - Sweep any pad voltage `V(ua[1..5])`, pad current `I(ua[1..5])`, bias `I_BIAS (ua[0])`, or **Differential Input `V_id`** (sweeps `ua[p] = V_cm + V_id/2` and `ua[n] = V_cm - V_id/2` symmetrically around $V_{\text{CM}}$!).
+  - Configurable `Start`, `Stop`, `Points` (`21 .. 251`, default `101`), and optional **`Bidirectional (Hysteresis ⇄)`** toggle (sweeps `Start → Stop` dashed/solid + `Stop → Start` to visualize Schmitt hysteresis loops!).
+- **Secondary Parameter Step (*Kennlinienschar* — Family of Curves):**
+  - Optional stepped parameter (`Off` or `2..6` steps) over a second pad's `V_DC` / `I_DC`, `I_BIAS (ua[0])`, or active device `mult` — renders a labeled family of curves (e.g. $I_D(V_{DS})$ for $V_{GS} = 1.0, 1.5, 2.0, 2.5, 3.0\,\text{V}$, or $I_D(V_{GS})$ for $V_{SB} = 0, 0.5, 1.0, 1.5\,\text{V}$!).
+- **Derived Small-Signal Overlay Traces:**
+  - 1-click checkboxes for **Derivative / Gain (`dY/dX` = $A_v$, $g_m$, or $g_{ds}$)** and **Supply Current $I(\text{VAPWR})$** plotted on the secondary right Y-axis.
+
+#### 16.5.3 Smart Auto-Bench Presets (`src/core/sim/presets-bench.ts`)
+
+Opening the `Simulation` tab (or clicking **`Auto-Setup Bench from Circuit`**) inspects active devices/nets (and selected template ID) so **every preset renders a textbook curve immediately**:
+1. **Single Standalone FET (`lab1_nmos_iv` or single placed FET):** *Kennkurven* — $I_D(V_{DS})$ family across 4 stepped $V_{GS}$ values (plus 1-click pill for $I_D(V_{GS})$ & $g_m$).
+2. **CMOS Inverters & Single-Stage Amplifiers (`cmos_inverter`, `tt_inv_*`, `lab5b_cs_active`, `tt_sf_*`, `tt_cascode_*`):** *Kennkurven* — VTC $V_{\text{out}}(V_{\text{in}})$ + gain $A_v$ + $I_{\text{DD}}$ (plus 1-click pill for *Transient* `10 kHz` Sine/Square response).
+3. **Current Mirrors (`tt_*_mirror_*`, `lab2_nmos_mirror`, `pmos_mirror_1_4`):** *Kennkurven* — $I_{\text{out}}(V_{\text{out}})$ output compliance & $I_{\text{out}}(I_{\text{ref}})$ transfer ratio.
+4. **Diff-Pairs & OTAs (`ota_5t`, `pmos_dp`, `nmos_dp`, `lab3`, `lab4`, `lab5a`, `lab6`, `ex9_11_gm_c`):** Differential DC sweep around $V_{\text{CM}} = V_{\text{DD}}/2$ (or transient `1 kHz` sine follower for unity-gain `ex9_11_gm_c`).
+5. **Oscillators (`mini555`, `ex20_ring_vco`):** *Transient Oscilloscope* — for `mini555`, defaults to the **Hysteretic Astable Relaxation Bench** ($R_{\text{ext}}=100\,\text{k}\Omega, C_{\text{ext}}=10\,\text{nF}, V_{C0}=0\,\text{V}$ + `ua[5]` discharge on `ua[2]`, Schmitt divider $R_1=100\,\text{k}\Omega, R_2=100\,\text{k}\Omega, R_H=220\,\text{k}\Omega$ from `VAPWR`/`VGND`/`ua[4]` on `ua[1]`, `I_BIAS = 20 µA`, `T_stop = 4 ms`) with a 1-click switcher to **Comparator Ramp Test Bench**.
+
+---
+
+### 16.6 UI/UX Integration Specification (`AppShell.tsx`, `SimulationView.tsx`, `SimPlotSvg.tsx`)
+
+1. **Workspace View Tabs (`AppShell.tsx`):**
+   - Extend `Workspace Views` tablist to: **`Swimlanes`** | **`Crossbar`** | **`Simulation`**.
+   - When `activeView === 'simulation'`, render contextual toolbar controls:
+     - Mode segmented toggle: **`Kennkurven (DC)`** | **`Oscilloscope (Tran)`**
+     - Process Deck selector (`aria-label="Simulation Process Deck"`): **`CMOS5L (5.0V)`** | **`SKY130 (3.3V)`** | **`GF180mcu (5.0V)`**
+     - Bench Preset selector (`aria-label="Simulation Bench Preset"`): quick presets matching §16.5.3
+     - **`▶ Run`** button + **`Auto`** live-recompute toggle (`120 ms` debounce) + **`Export .spice`** / **`Export .csv`**.
+2. **Simulation Workspace (`SimulationView.tsx`):**
+   - **DRC Crowbar Guard:** If `state.drc.hasHardBlock` is true, render a prominent red `DRC Hard-Block` card explaining the short/violation with a button to switch to the DRC Inspector; if soft warnings exist (`OTA_LOAD_FLOATING`), render a non-blocking amber notice strip above the plot.
+   - **Left Column (`320 px`, scrollable) — `Signalgeneratoren & Breadboard`:**
+     - `ua[0] · Pin K/A (IBIAS)` card + cards for `ua[1..5]` (highlighting connected buses in their `busColors.ts` hue and dimming unconnected pads under a collapsible `"Unconnected Pads"` section so the UI stays clean and uncluttered!).
+     - `Off-Chip Breadboard Passives` card (`R_ext`, `C_ext`, jumpers, initial $V_{C0}$).
+     - `Sweep / Timebase Settings` card (Primary sweep, Secondary family step, or Transient `T_stop`).
+   - **Main Panel — `SimPlotSvg.tsx` & KPI Strip:**
+     - Crisp responsive inline `<svg data-testid="sim-plot-svg">` (`viewBox="0 0 820 430"`) with gridlines, SI-prefixed axis ticks (`nA`, `µA`, `mA`, `mV`, `V`, `µs`, `ms`), left Voltage axis & optional right Current/Gain axis, legend with toggleable probe pills, and interactive hover/click **C1 / C2 Delta Cursors** (`X1, Y1`, `X2, Y2`, `ΔX`, `ΔY`, `1/ΔX` frequency or `ΔY/ΔX` slope).
+     - Automated **KPI Readout Bar** (`data-testid="sim-kpi-bar"`):
+       - *Kennkurven mode:* `V_M` (switching threshold), `Peak |Gain|`, `I_DD (max)`, `Solve time (ms)`.
+       - *Transient mode:* `Freq (Hz/kHz)`, `V_pp`, `Duty (%)`, `DC Mean`, `Solve time (ms)`.
+
+---
+
+### 16.7 Acceptance Criteria & Verification Suite Required from Helium
+
+1. **Unit & Physics Tests (`tests/unit/sim.test.ts` — minimum 10 tests):**
+   - **EKV v2.6 continuity & derivatives:** Numerical finite-difference check of analytical $(g_m, g_{ds}, g_{mb})$ across subthreshold ($V_{GS} = 0.3\,\text{V}$), moderate ($0.7\,\text{V}$), and strong inversion ($2.5\,\text{V}$), plus $S \leftrightarrow D$ reversal symmetry and $V_{SB} > 0$ body-effect threshold shift.
+   - **Process decks (`cmos5l_5v0`, `sky130_3v3`, `gf180mcu_5v0`):** Validated supply rails (`5.0 V` vs `3.3 V`) and expected current scaling with `mult` (`1×..4×` and `2×..8×`).
+   - **`ua[0]` (`IBIAS`) mirror accuracy:** Injecting `10 µA` into `ua[0]` yields expected mirrored currents (`1×..4×` within finite-$r_o$ tolerance) on both `mirn_a` (NMOS sink) and `mirp_a` (PMOS source!).
+   - **CMOS Inverter VTC (`createCmosInverterPreset`):** $V_{\text{out}}(0) > 0.98\,V_{\text{DD}}$, $V_{\text{out}}(V_{\text{DD}}) < 0.02\,V_{\text{DD}}$, steep transition near $V_{\text{DD}}/2$ with peak $|A_v| > 8$.
+   - **Lab 1 Kennlinienschar (`lab1_nmos_iv`):** Family of 4 $I_D(V_{DS})$ curves across stepped $V_{GS}$ shows clear triode-to-saturation knee and strictly monotonic $I_D$ increase with $V_{GS}$.
+   - **5T-OTA Unity-Gain Follower (`ex9_11_gm_c`):** Transient `1 kHz` sine input (`1.65 V ± 0.4 V` on `sky130_3v3`) tracked at `ua[4]` within `< 60 mV` error.
+   - **Oscillator Transient Verification:** Both `ex20_ring_vco` and the Mini-555 Hysteretic Relaxation Bench produce sustained multi-cycle oscillations ($\ge 3$ periods, $V_{\text{pp}} > 1.0\,\text{V}$) in `< 100 ms` solve time, while `createMini555Preset()`'s golden 48-char hex remains `4f0000007020000004000000000000000120080800844034`.
+   - **DRC Safety & Floating-Node Resilience:** Crowbar short (`VAPWR_VGND_SHORT`) returns `blockedByDrc: true` without running NR; floating-gate warning demo (`createMini555WarningDemoPreset`) converges with zero `NaN` values.
+   - **`.spice` & `.csv` Exporters:** Valid SPICE deck output containing active `M*` devices, `R_sw*` transmission gates, sources, and `.dc`/`.tran` cards.
+2. **Playwright E2E Additions (`tests/e2e/studio.spec.ts`):**
+   - Switch to `Simulation` tab on Mini-555 & CMOS Inverter templates, verify `<svg data-testid="sim-plot-svg">` renders non-empty `<path data-sim-trace="...">` curves, switch Process Deck to `CMOS5L (5.0V)` (verifying `5.0V` sweep range), toggle between `Kennkurven (DC)` and `Oscilloscope (Tran)`, edit a Signal Generator parameter, and confirm `Offline single-file dist/index.html loads with zero network requests` still passes with `0` console/page errors and `dist/index.html < 550 KB`.
+
