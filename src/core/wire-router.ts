@@ -284,6 +284,29 @@ export function routeSignalWires(
         addSeg(lx, yTrack, rx, yTrack);
         addSeg(rx, yTrack, rx, t.y);
         addSeg(rx, t.y, t.x, t.y);
+      } else if (
+        rightTargets.length === 1 &&
+        sameXTargets.length === 0 &&
+        src.dir === 'left' &&
+        rightTargets[0]!.dir === 'left'
+      ) {
+        // Source port exits on the far (left) side of its module box — route cleanly above (or below)
+        // the module box instead of cutting straight across its transistors and crossing the right-side drain.
+        const t = rightTargets[0]!;
+        const PIN_CLEARANCE = 16;
+        const lx = bounds ? Math.max(bounds.minX, src.x - PIN_CLEARANCE) : src.x - PIN_CLEARANCE;
+        const rx = t.x - PIN_CLEARANCE;
+        const useTop = Math.min(src.y, t.y) <= 240;
+        const yTrack = useTop
+          ? 76 - (topTrackSlot++ % 2) * 10
+          : bounds
+            ? Math.min(baseTrackY + (trackSlot++ % 4) * 9, bounds.maxY)
+            : baseTrackY + (trackSlot++ % 4) * 9;
+        addSeg(src.x, src.y, lx, src.y);
+        addSeg(lx, src.y, lx, yTrack);
+        addSeg(lx, yTrack, rx, yTrack);
+        addSeg(rx, yTrack, rx, t.y);
+        addSeg(rx, t.y, t.x, t.y);
       } else if (rightTargets.length === 1 && sameXTargets.length === 0 && Math.abs(src.y - rightTargets[0]!.y) < 2) {
         // Straight horizontal connection
         addSeg(src.x, src.y, rightTargets[0]!.x, rightTargets[0]!.y);

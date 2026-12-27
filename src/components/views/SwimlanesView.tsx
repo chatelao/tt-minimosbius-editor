@@ -402,6 +402,9 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
     const gateDir = netDirection(netlist.nodeToNet[`${fetId}.gate`], fetId, colIdx);
     if (gateDir.hasRight && !gateDir.hasLeft) return 'right';
     if (gateDir.hasLeft && !gateDir.hasRight) return 'left';
+    // When gate connects to both an input pad on the left and a peer FET on the right (e.g. tt_inv_side_b),
+    // keep the gate facing left toward the input signal so the gate wire never crosses the drain output.
+    if (gateDir.hasLeft && gateDir.hasRight) return 'left';
     const drainDir = netDirection(netlist.nodeToNet[`${fetId}.drain`], fetId, colIdx);
     if (drainDir.hasRight && !drainDir.hasLeft) return 'right';
     if (drainDir.hasLeft && !drainDir.hasRight) return 'left';
