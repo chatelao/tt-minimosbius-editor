@@ -328,10 +328,10 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
   const rightColIdx = leftOffset + renderIds.length;
   const totalCols = leftOffset + renderIds.length + (showRightBreadboard ? 1 : 0);
 
-  const svgW = Math.max(940, totalCols * COL_W + 24);
+  const svgW = Math.max(940, totalCols * COL_W + 48);
   const anchors: PinAnchor[] = [];
   const boxObstacles: BoxObstacle[] = [];
-  const ibiasTargets: Array<{ x: number; y: number }> = [];
+  const ibiasTargets: Array<{ colIndex: number; x: number; y: number }> = [];
 
   // Map each stage id to its rendered column index (accounting for optional leftmost Inputs breadboard)
   const stageColMap = new Map<string, number>();
@@ -404,6 +404,9 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
     if (gateDir.hasLeft && !gateDir.hasRight) return 'left';
     const drainDir = netDirection(netlist.nodeToNet[`${fetId}.drain`], fetId, colIdx);
     if (drainDir.hasRight && !drainDir.hasLeft) return 'right';
+    if (drainDir.hasLeft && !drainDir.hasRight) return 'left';
+    const srcDir = netDirection(netlist.nodeToNet[`${fetId}.source`], fetId, colIdx);
+    if (srcDir.hasRight && !srcDir.hasLeft) return 'right';
     return 'left';
   };
 
@@ -580,6 +583,18 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
         bus: fet.drain[0] ?? null,
         colIndex: colIdx,
       });
+      const railTieClosed = Boolean(isPmos ? fet.vdd_tie?.closed : fet.gnd_tie?.closed);
+      if (!railTieClosed) {
+        anchors.push({
+          id: `${fetId}.source`,
+          node: `${fetId}.source`,
+          x: sdX,
+          y: isPmos ? boxTop - PILL_H * 0.25 + 2 : boxBot + PILL_H * 0.25 - 2,
+          dir: isPmos ? 'top' : 'bottom',
+          bus: fet.source[0] ?? null,
+          colIndex: colIdx,
+        });
+      }
     } else if (id === 'pmos_dp' || id === 'nmos_dp') {
       const dp = config.devices.diff_pairs[id];
       const isPmos = id === 'pmos_dp';
@@ -625,7 +640,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
         bus: dp.right.drain[0] ?? null,
         colIndex: colIdx,
       });
-      boxObstacles.push({ colIndex: colIdx, y1: 96, y2: 380 });
+      boxObstacles.push({ colIndex: colIdx, x1: boxLeft, x2: boxRight, y1: 96, y2: 380 });
     } else if (id === 'mirp_a' || id === 'mirp_b' || id === 'mirn_a' || id === 'mirn_b') {
       const pair = stackedPairs.get(id);
       if (pair) {
@@ -665,11 +680,24 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
           bus: fet.drain[0] ?? null,
           colIndex: colIdx,
         });
-        boxObstacles.push({ colIndex: colIdx, y1: 114, y2: 388 });
-        ibiasTargets.push({ x: boxLeft, y: 174 });
+        if (!fet.gnd_tie?.closed) {
+          anchors.push({
+            id: `${pair.fetId}.source`,
+            node: `${pair.fetId}.source`,
+            x: cx,
+            y: 388 + PILL_H * 0.25 - 2,
+            dir: 'bottom',
+            bus: fet.source[0] ?? null,
+            colIndex: colIdx,
+          });
+        }
+        boxObstacles.push({ colIndex: colIdx, x1: boxLeft, x2: boxRight, y1: 114, y2: 388 });
+        ibiasTargets.push({ colIndex: colIdx, x: boxLeft, y: 174 });
       } else {
         const mir = config.devices.current_sources[id];
         const isPmos = id === 'mirp_a' || id === 'mirp_b';
+        const boxLeft = x0 + 26;
+        const boxRight = x0 + COL_W - 26;
         const boxTop = isPmos ? 116 : 268;
         const boxBot = isPmos ? 236 : 388;
         anchors.push({
@@ -681,23 +709,23 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
           bus: mir.output[0] ?? null,
           colIndex: colIdx,
         });
-        boxObstacles.push({ colIndex: colIdx, y1: boxTop, y2: boxBot });
-        ibiasTargets.push({ x: x0 + 26, y: isPmos ? 174 : 326 });
+        boxObstacles.push({ colIndex: colIdx, x1: boxLeft, x2: boxRight, y1: boxTop, y2: boxBot });
+        ibiasTargets.push({ colIndex: colIdx, x: boxLeft, y: isPmos ? 174 : 326 });
       }
     }
 
     if (id === 'ota_5t') {
-      boxObstacles.push({ colIndex: colIdx, y1: 96, y2: 380 });
-      ibiasTargets.push({ x: x0 + 14, y: 334 });
+      boxObstacles.push({ colIndex: colIdx, x1: x0 + 14, x2: x0 + COL_W - 14, y1: 96, y2: 380 });
+      ibiasTargets.push({ colIndex: colIdx, x: x0 + 14, y: 334 });
     } else if (id === 'pmos_dp' || id === 'nmos_dp') {
-      ibiasTargets.push({ x: x0 + 14, y: id === 'pmos_dp' ? 154 : 334 });
+      ibiasTargets.push({ colIndex: colIdx, x: x0 + 14, y: id === 'pmos_dp' ? 154 : 334 });
     } else if (id === 'cmos_inverter') {
-      boxObstacles.push({ colIndex: colIdx, y1: 114, y2: 388 });
+      boxObstacles.push({ colIndex: colIdx, x1: x0 + 26, x2: x0 + COL_W - 26, y1: 114, y2: 388 });
     } else if (id === 'discharge_nmos' || id === 'nmos_right' || id === 'pmos_right' || id === 'pmos_left' || id === 'nmos_left') {
       const fetId = id === 'discharge_nmos' ? 'nmos_right' : id;
       const isPmos = fets[fetId as keyof typeof fets].type === 'pmos_programmable';
       const cy = isPmos ? 174 : 326;
-      boxObstacles.push({ colIndex: colIdx, y1: cy - 58, y2: cy + 62 });
+      boxObstacles.push({ colIndex: colIdx, x1: x0 + 26, x2: x0 + COL_W - 26, y1: cy - 58, y2: cy + 62 });
     }
   });
 
@@ -926,14 +954,33 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
   const ibiasBlocked =
     ibiasOnly !== null &&
     boxObstacles.some((o) => {
-      const oLeft = 12 + o.colIndex * COL_W + 14;
-      const oRight = 12 + (o.colIndex + 1) * COL_W - 14;
+      if (o.colIndex >= ibiasOnly.colIndex) return false;
+      const oLeft = o.x1 ?? 12 + o.colIndex * COL_W + 14;
+      const oRight = o.x2 ?? 12 + (o.colIndex + 1) * COL_W - 14;
       const loY = Math.min(ua0Y, ibiasOnly.y);
       const hiY = Math.max(ua0Y, ibiasOnly.y);
       return oRight > ua0PadX + 4 && oLeft < ibiasOnly.x - 4 && hiY >= o.y1 && loY <= o.y2;
     });
   const ibiasDirectHoriz = ibiasOnly !== null && !ibiasBlocked && Math.abs(ibiasOnly.y - ua0Y) <= 2;
   const ibiasDirectStep = ibiasOnly !== null && !ibiasBlocked && !ibiasDirectHoriz;
+  const ibiasUsesLowerRail =
+    showUa0Pad && ibiasTargets.length > 0 && !ibiasDirectHoriz && !ibiasDirectStep;
+  const ibiasRailY = 424; // 8px above VGND (432), leaving 392..416 for signal tracks
+
+  // Collect visual power-tie drops for bus terminals tied via cfg_bus_pwr (e.g. 4A_VAPWR, 1B_VAPWR, 6A_VGND)
+  const busPowerDrops: Array<{ x: number; y1: number; y2: number; rail: 'vapwr' | 'vgnd'; railY: number }> = [];
+  for (const a of anchors) {
+    if (!a.bus || (a.dir !== 'top' && a.dir !== 'bottom')) continue;
+    const netId = netlist.nodeToNet[a.node];
+    if (!netId) continue;
+    const info = netlist.nets[netId];
+    if (!info) continue;
+    if (a.dir === 'top' && info.hasVapwr) {
+      busPowerDrops.push({ x: a.x, y1: RAIL_TOP_Y, y2: a.y, rail: 'vapwr', railY: RAIL_TOP_Y });
+    } else if (a.dir === 'bottom' && info.hasVgnd) {
+      busPowerDrops.push({ x: a.x, y1: a.y, y2: RAIL_BOT_Y, rail: 'vgnd', railY: RAIL_BOT_Y });
+    }
+  }
 
   // Collect static vertical drops (VGND ties + IBIAS verticals) so signal wires emit hop arcs over them
   const staticVerticals: Array<{ x: number; y1: number; y2: number }> = [];
@@ -968,22 +1015,34 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
       }
     }
   });
+  for (const d of busPowerDrops) {
+    if (d.rail === 'vgnd') {
+      vgndVerticals.push({ x: d.x, y1: d.y1, y2: d.y2 });
+    }
+  }
   staticVerticals.push(...vgndVerticals);
   if (showUa0Pad && ibiasTargets.length > 0 && !ibiasDirectHoriz) {
     if (ibiasDirectStep && ibiasOnly) {
-      const midX = Math.round((ua0PadX + ibiasOnly.x) / 2);
+      const midX =
+        ibiasOnly.colIndex > 1
+          ? Math.round(ibiasOnly.x - 16)
+          : Math.round((ua0PadX + ibiasOnly.x) / 2);
       staticVerticals.push({ x: midX, y1: Math.min(ua0Y, ibiasOnly.y), y2: Math.max(ua0Y, ibiasOnly.y) });
     } else {
-      const railY = 420;
       const srcLeadX = ua0PadX + 10;
-      staticVerticals.push({ x: srcLeadX, y1: Math.min(ua0Y, railY), y2: Math.max(ua0Y, railY) });
+      staticVerticals.push({ x: srcLeadX, y1: Math.min(ua0Y, ibiasRailY), y2: Math.max(ua0Y, ibiasRailY) });
       for (const t of ibiasTargets) {
-        staticVerticals.push({ x: t.x - 10, y1: Math.min(t.y, railY), y2: Math.max(t.y, railY) });
+        staticVerticals.push({ x: t.x - 10, y1: Math.min(t.y, ibiasRailY), y2: Math.max(t.y, ibiasRailY) });
       }
     }
   }
 
-  const routed = routeSignalWires(anchors, config, netlist, 398, boxObstacles, staticVerticals);
+  const routed = routeSignalWires(anchors, config, netlist, 392, boxObstacles, staticVerticals, {
+    minX: 10,
+    maxX: svgW - 10,
+    minY: RAIL_TOP_Y + 8,
+    maxY: ibiasUsesLowerRail ? 416 : 423,
+  });
 
   // Collect vertical signal & VGND lines so horizontal gray IBIAS segments also render clean hop arcs
   const ibiasCrossingsFor = (x1: number, x2: number, y: number): number[] => {
@@ -1083,7 +1142,12 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
             value={opts.currentBus ?? ''}
             onChange={(e) => {
               const val = (e.currentTarget as HTMLSelectElement).value;
-              if (val === '') {
+              if (val === 'RAIL_TIE') {
+                const isPmos = opts.deviceId.startsWith('pmos_');
+                const swId = isPmos ? `${opts.deviceId}.vdd_tie` : `${opts.deviceId}.gnd_tie`;
+                studioStore.setPinBusSingle(opts.deviceId, opts.terminal, null);
+                studioStore.toggleSwitch(swId);
+              } else if (val === '') {
                 studioStore.setPinBusSingle(opts.deviceId, opts.terminal, null);
               } else if (val.startsWith('BRIDGE:')) {
                 const r = Number(val.slice('BRIDGE:'.length));
@@ -1113,6 +1177,11 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
             <option value="" style={{ background: '#fff', color: '#0f172a' }}>
               NC
             </option>
+            {opts.terminal === 'source' && (
+              <option value="RAIL_TIE" style={{ background: '#fff', color: '#0f172a' }}>
+                {opts.deviceId.startsWith('pmos_') ? 'VAPWR (Tie)' : 'VGND (Tie)'}
+              </option>
+            )}
             {legal.map((b) => (
               <option key={b} value={b} style={{ background: '#fff', color: '#0f172a' }}>
                 {netlist.busLabels[b]}
@@ -1475,10 +1544,10 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                 {/* C_ext from V_C down to VGND */}
                 <line x1={x0 + 66} y1={316} x2={x0 + 90} y2={316} stroke="#334155" stroke-width="2.2" />
                 <line x1={x0 + 66} y1={324} x2={x0 + 90} y2={324} stroke="#334155" stroke-width="2.2" />
-                <text x={x0 + 96} y={320} font-size="10" font-weight="700" fill="#334155">
+                <text x={x0 + 60} y={319} text-anchor="end" font-size="9.5" font-weight="700" fill="#334155">
                   C_ext
                 </text>
-                <text x={x0 + 96} y={332} font-size="9" fill="#64748b">
+                <text x={x0 + 60} y={331} text-anchor="end" font-size="8.5" fill="#64748b">
                   (10nF)
                 </text>
                 <line x1={x0 + 78} y1={324} x2={x0 + 78} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
@@ -1748,8 +1817,8 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                 {pl.vdd_tie?.closed && (
                   <line x1={sdX} y1={RAIL_TOP_Y} x2={sdX} y2={148} stroke="#dc2626" stroke-width="2" />
                 )}
-                <rect x={cx - 72} y={124} width="144" height="16" rx="4" fill="#ffffff" />
-                <text x={cx} y={136} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
+                <rect x={boxLeft + 8} y={124} width={COL_W - 88} height="15" rx="3" fill="#ffffff" />
+                <text x={boxLeft + 10} y={135} text-anchor="start" font-size="9.2" font-weight="700" fill="#334155">
                   PMOS Pull-Up [pmos_left]
                 </text>
                 <foreignObject x={x0 + COL_W - 52} y={121} width="20" height="20">
@@ -1793,7 +1862,8 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
 
                 {/* NMOS Pull-Down inner box */}
                 <rect x={boxLeft + 4} y={272} width={COL_W - 60} height={112} rx="6" fill="#fff" stroke="#e2e8f0" stroke-width="1.1" />
-                <text x={cx} y={290} text-anchor="middle" font-size="10" font-weight="700" fill="#334155">
+                <rect x={boxLeft + 8} y={278} width={COL_W - 88} height="15" rx="3" fill="#ffffff" />
+                <text x={boxLeft + 10} y={289} text-anchor="start" font-size="9.2" font-weight="700" fill="#334155">
                   NMOS Pull-Down [nmos_left]
                 </text>
                 <foreignObject x={x0 + COL_W - 52} y={275} width="20" height="20">
@@ -1928,18 +1998,40 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                 {!isPmos && fet.gnd_tie?.closed && (
                   <line x1={sdX} y1={cy + 26} x2={sdX} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
                 )}
+                {isPmos && !fet.vdd_tie?.closed && (
+                  <line x1={sdX} y1={boxTop} x2={sdX} y2={cy - 26} stroke="#334155" stroke-width="1.8" />
+                )}
+                {!isPmos && !fet.gnd_tie?.closed && (
+                  <line x1={sdX} y1={cy + 26} x2={sdX} y2={boxBot} stroke="#334155" stroke-width="1.8" />
+                )}
 
-                {/* Title placed clearly below the top-edge drain pill so they never collide */}
-                <text
-                  x={boxLeft + 8}
-                  y={isPmos ? boxTop + 15 : cy - 31}
-                  text-anchor="start"
-                  font-size="9.5"
-                  font-weight="700"
-                  fill="#334155"
-                >
-                  {titleText}
-                </text>
+                {/* Title placed clearly below any top-edge pill with a white mask behind vertical S/D stubs */}
+                {(() => {
+                  const railTieClosed = Boolean(isPmos ? fet.vdd_tie?.closed : fet.gnd_tie?.closed);
+                  const titleY = isPmos && railTieClosed ? boxTop + 15 : cy - 31;
+                  return (
+                    <>
+                      <rect
+                        x={boxLeft + 6}
+                        y={titleY - 10}
+                        width={Math.max(36, Math.round(titleText.length * 5.6 + 6))}
+                        height="13"
+                        rx="2"
+                        fill="#ffffff"
+                      />
+                      <text
+                        x={boxLeft + 8}
+                        y={titleY}
+                        text-anchor="start"
+                        font-size="9.5"
+                        font-weight="700"
+                        fill="#334155"
+                      >
+                        {titleText}
+                      </text>
+                    </>
+                  );
+                })()}
                 <foreignObject x={x0 + COL_W - 48} y={boxTop + 4} width="20" height="20">
                   <button
                     type="button"
@@ -1988,6 +2080,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                 />
 
                 {(() => {
+                  const railTieClosed = Boolean(isPmos ? fet.vdd_tie?.closed : fet.gnd_tie?.closed);
                   pillNodes.push(
                     renderWirePillDropdown({
                       x: facing === 'right' ? boxRight : boxLeft,
@@ -2010,6 +2103,20 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                       edge: isPmos ? 'bottom' : 'top',
                     }),
                   );
+                  if (!railTieClosed) {
+                    pillNodes.push(
+                      renderWirePillDropdown({
+                        x: sdX,
+                        y: isPmos ? boxTop : boxBot,
+                        deviceId: fetId,
+                        terminal: 'source',
+                        terminalNode: `${fetId}.source`,
+                        currentBus: fet.source[0],
+                        ariaLabel: `${fetId} Source Bus`,
+                        edge: isPmos ? 'top' : 'bottom',
+                      }),
+                    );
+                  }
                   return null;
                 })()}
               </g>
@@ -2371,8 +2478,10 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                       <>
                         <InlineMosfet cx={flipped ? cx + 8 : cx - 8} cy={326} polarity="nmos" facing={facing} />
                         <line x1={gateEdgeX} y1={326} x2={flipped ? cx + 36 : cx - 36} y2={326} stroke="#334155" stroke-width="1.8" />
-                        {fet.gnd_tie?.closed && (
+                        {fet.gnd_tie?.closed ? (
                           <line x1={cx} y1={352} x2={cx} y2={RAIL_BOT_Y} stroke="#1e293b" stroke-width="2" />
+                        ) : (
+                          <line x1={cx} y1={352} x2={cx} y2={388} stroke="#334155" stroke-width="1.8" />
                         )}
                         <InlineWidthBadge
                           x={flipped ? cx - 88 : cx + 22}
@@ -2405,6 +2514,20 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
                               edge: outEdge,
                             }),
                           );
+                          if (!fet.gnd_tie?.closed) {
+                            pillNodes.push(
+                              renderWirePillDropdown({
+                                x: cx,
+                                y: 388,
+                                deviceId: pair.fetId,
+                                terminal: 'source',
+                                terminalNode: `${pair.fetId}.source`,
+                                currentBus: fet.source[0],
+                                ariaLabel: `${pair.fetId} Source Bus`,
+                                edge: 'bottom',
+                              }),
+                            );
+                          }
                           return null;
                         })()}
                       </>
@@ -2629,7 +2752,10 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
             );
           }
           if (ibiasDirectStep && ibiasOnly) {
-            const midX = Math.round((ua0PadX + ibiasOnly.x) / 2);
+            const midX =
+              ibiasOnly.colIndex > 1
+                ? Math.round(ibiasOnly.x - 16)
+                : Math.round((ua0PadX + ibiasOnly.x) / 2);
             const h1 = ibiasCrossingsFor(ua0PadX, midX, ua0Y);
             const h2 = ibiasCrossingsFor(midX, ibiasOnly.x, ibiasOnly.y);
             const d = [
@@ -2652,7 +2778,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
               </g>
             );
           }
-          const railY = 420; // Cleanly above VGND (432) and below all stage boxes (<=388)
+          const railY = ibiasRailY; // 424: 8px above VGND (432) and below signal tracks (392..416)
           const srcLeadX = ua0PadX + 10;
           const taps = ibiasTargets.map((t) => ({ tx: t.x - 10, x: t.x, y: t.y }));
           const maxTapX = Math.max(srcLeadX, ...taps.map((t) => t.tx));
@@ -2691,6 +2817,21 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
             </g>
           );
         })()}
+
+        {/* 3b. Visual cfg_bus_pwr rail drops (e.g. 4A_VAPWR, 1B_VAPWR, 6A_VGND) */}
+        {busPowerDrops.length > 0 && (
+          <g data-testid="bus-power-ties-layer" pointer-events="none">
+            {busPowerDrops.map((d, di) => {
+              const color = d.rail === 'vapwr' ? '#dc2626' : '#1e293b';
+              return (
+                <g key={di}>
+                  <line x1={d.x} y1={d.y1} x2={d.x} y2={d.y2} stroke={color} stroke-width="2" />
+                  <circle cx={d.x} cy={d.railY} r="3" fill={color} />
+                </g>
+              );
+            })}
+          </g>
+        )}
 
         {/* 4. Dynamic Autorouted Orthogonal Signal Wires (rendered ABOVE boxes so lines are never interrupted;
                crossings render as smooth semicircular hop/bump arcs in wire.pathD) */}

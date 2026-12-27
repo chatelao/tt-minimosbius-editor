@@ -400,12 +400,11 @@ export function createTwoTransistorPreset(id: TwoTransistorPresetId): MiniMosbiu
       cfg.studio_ui.placed_devices = { pmos_left: true, pmos_right: true };
       cfg.studio_ui.stage_order = ['pmos_left', 'pmos_right'];
       cfg.buses.center_bridges['3A_3B'].closed = true;
-      cfg.buses.power_ties['5B_VGND'].closed = true;
+      cfg.buses.power_ties['6A_VGND'].closed = true;
       f.pmos_left.mult = 4;
       f.pmos_left.gate = ['1A'];
-      f.pmos_left.drain = ['5A'];
+      f.pmos_left.drain = ['6A'];
       f.pmos_left.source = ['3A'];
-      cfg.buses.center_bridges['5A_5B'].closed = true;
       f.pmos_right.mult = 1;
       f.pmos_right.gate = ['2B'];
       f.pmos_right.drain = ['3B'];
@@ -470,7 +469,8 @@ export function createTwoTransistorPreset(id: TwoTransistorPresetId): MiniMosbiu
 
     case 'tt_transmission_gate':
       cfg.studio_ui.placed_devices = { pmos_left: true, nmos_left: true };
-      cfg.studio_ui.stage_order = ['cmos_inverter'];
+      cfg.studio_ui.stage_order = ['pmos_left', 'nmos_left'];
+      cfg.buses.center_bridges['2A_2B'].closed = true;
       f.nmos_left.mult = 2;
       f.nmos_left.gate = ['3A'];
       f.nmos_left.drain = ['1A'];

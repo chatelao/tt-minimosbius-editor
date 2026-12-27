@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { createBlankConfig, createMini555Preset } from '../../src/hardware/presets';
+import {
+  createBlankConfig,
+  createCmosInverterPreset,
+  createMini555Preset,
+  createTwoTransistorPreset,
+} from '../../src/hardware/presets';
+import { getActiveStageBlocks } from '../../src/core/auto-order';
 import { extractNetlist } from '../../src/core/netlist';
 import { buildHoppedHorizontalPath, routeSignalWires, type PinAnchor } from '../../src/core/wire-router';
 import { assignAndBridgeTerminal, autoRouteTerminal } from '../../src/core/bus-autorouter';
@@ -169,7 +175,7 @@ describe('Double-Wire Prevention & Crossing Bridge Bumps', () => {
     expect(w2).toBeDefined();
     const h4 = w4.segments.find((s) => Math.abs(s.y1 - s.y2) < 0.5 && Math.abs(s.x2 - s.x1) > 100)!;
     const h2 = w2.segments.find((s) => Math.abs(s.y1 - s.y2) < 0.5 && Math.abs(s.x2 - s.x1) > 100)!;
-    expect(Math.abs(h4.y1 - h2.y1)).toBeGreaterThanOrEqual(12);
+    expect(Math.abs(h4.y1 - h2.y1)).toBeGreaterThanOrEqual(8);
   });
 
   it('unifies closeby same-signal vertical drops into a single shared trunk', () => {
@@ -302,6 +308,56 @@ describe('Double-Wire Prevention & Crossing Bridge Bumps', () => {
     const shortTrackY = shortWire.segments.find((s) => Math.abs(s.y1 - s.y2) < 0.5 && s.y1 >= 390)!.y1;
     const longTrackY = longWire.segments.find((s) => Math.abs(s.y1 - s.y2) < 0.5 && s.y1 >= 390)!.y1;
     expect(shortTrackY).toBeLessThan(longTrackY);
+  });
+
+  it('clamps 5+ concurrent lower-channel nets strictly inside RouteBounds', () => {
+    const cfg = createBlankConfig();
+    cfg.buses.center_bridges['1A_1B'].closed = true;
+    cfg.buses.center_bridges['2A_2B'].closed = true;
+    cfg.buses.center_bridges['3A_3B'].closed = true;
+    cfg.buses.center_bridges['4A_4B'].closed = true;
+    cfg.buses.center_bridges['5A_5B'].closed = true;
+    cfg.devices.ota_5t.left.gate = ['1A'];
+    cfg.devices.ota_5t.right.gate = ['2B'];
+    cfg.devices.ota_5t.left.drain = ['3A'];
+    cfg.devices.ota_5t.right.drain = ['4B'];
+    cfg.devices.standalone_mosfets.nmos_left.gate = ['5A'];
+    const net = extractNetlist(cfg);
+    const bounds = { minX: 10, maxX: 960, minY: 64, maxY: 416 };
+    const anchors: PinAnchor[] = [
+      { id: 'a1', node: 'bus:1A', x: 180, y: 200, dir: 'right', bus: '1A', colIndex: 0 },
+      { id: 'b1', node: 'bus:1B', x: 938, y: 200, dir: 'right', bus: '1B', colIndex: 3 },
+      { id: 'a2', node: 'bus:2A', x: 180, y: 230, dir: 'right', bus: '2A', colIndex: 0 },
+      { id: 'b2', node: 'bus:2B', x: 938, y: 230, dir: 'right', bus: '2B', colIndex: 3 },
+      { id: 'a3', node: 'bus:3A', x: 180, y: 260, dir: 'right', bus: '3A', colIndex: 0 },
+      { id: 'b3', node: 'bus:3B', x: 938, y: 260, dir: 'right', bus: '3B', colIndex: 3 },
+      { id: 'a4', node: 'bus:4A', x: 180, y: 290, dir: 'right', bus: '4A', colIndex: 0 },
+      { id: 'b4', node: 'bus:4B', x: 938, y: 290, dir: 'right', bus: '4B', colIndex: 3 },
+      { id: 'a5', node: 'bus:5A', x: 180, y: 320, dir: 'right', bus: '5A', colIndex: 0 },
+      { id: 'b5', node: 'bus:5B', x: 938, y: 320, dir: 'right', bus: '5B', colIndex: 3 },
+    ];
+    const res = routeSignalWires(anchors, cfg, net, 392, [], [], bounds);
+    expect(res.wires).toHaveLength(5);
+    for (const w of res.wires) {
+      for (const s of w.segments) {
+        expect(Math.min(s.x1, s.x2)).toBeGreaterThanOrEqual(bounds.minX);
+        expect(Math.max(s.x1, s.x2)).toBeLessThanOrEqual(bounds.maxX);
+        expect(Math.min(s.y1, s.y2)).toBeGreaterThanOrEqual(bounds.minY);
+        expect(Math.max(s.y1, s.y2)).toBeLessThanOrEqual(bounds.maxY);
+      }
+    }
+  });
+
+  it('decomposes tt_transmission_gate into pmos_left + nmos_left while keeping CMOS inverter grouped', () => {
+    const tg = createTwoTransistorPreset('tt_transmission_gate');
+    const tgBlocks = getActiveStageBlocks(tg, extractNetlist(tg)).map((b) => b.id);
+    expect(tgBlocks).toContain('pmos_left');
+    expect(tgBlocks).toContain('nmos_left');
+    expect(tgBlocks).not.toContain('cmos_inverter');
+
+    const inv = createCmosInverterPreset();
+    const invBlocks = getActiveStageBlocks(inv, extractNetlist(inv)).map((b) => b.id);
+    expect(invBlocks).toEqual(['cmos_inverter']);
   });
 });
 

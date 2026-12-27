@@ -86,12 +86,24 @@ export function getActiveStageBlocks(cfg: MiniMosbiusConfig, netlist: NetlistRes
   // Check if pmos_left + nmos_left form a composite CMOS inverter
   const pl = cfg.devices.standalone_mosfets.pmos_left;
   const nl = cfg.devices.standalone_mosfets.nmos_left;
-  const plUsed = placed.pmos_left || pl.gate.length > 0 || pl.drain.length > 0 || Boolean(pl.vdd_tie?.closed);
-  const nlUsed = placed.nmos_left || nl.gate.length > 0 || nl.drain.length > 0 || Boolean(nl.gnd_tie?.closed);
+  const plUsed =
+    placed.pmos_left ||
+    pl.gate.length > 0 ||
+    pl.drain.length > 0 ||
+    pl.source.length > 0 ||
+    Boolean(pl.vdd_tie?.closed);
+  const nlUsed =
+    placed.nmos_left ||
+    nl.gate.length > 0 ||
+    nl.drain.length > 0 ||
+    nl.source.length > 0 ||
+    Boolean(nl.gnd_tie?.closed);
 
+  const hasExplicitSourceBus = pl.source.length > 0 || nl.source.length > 0;
   const shareGateOrDrain =
     plUsed &&
     nlUsed &&
+    !hasExplicitSourceBus &&
     (pl.gate.some((b) => nl.gate.includes(b)) || pl.drain.some((b) => nl.drain.includes(b)));
 
   if (shareGateOrDrain) {
@@ -123,7 +135,13 @@ export function getActiveStageBlocks(cfg: MiniMosbiusConfig, netlist: NetlistRes
   // Right-side standalone FETs
   const pr = cfg.devices.standalone_mosfets.pmos_right;
   const nr = cfg.devices.standalone_mosfets.nmos_right;
-  if (placed.pmos_right || pr.gate.length > 0 || pr.drain.length > 0 || Boolean(pr.vdd_tie?.closed)) {
+  if (
+    placed.pmos_right ||
+    pr.gate.length > 0 ||
+    pr.drain.length > 0 ||
+    pr.source.length > 0 ||
+    Boolean(pr.vdd_tie?.closed)
+  ) {
     const nets = new Set<string>();
     for (const n of ['pmos_right.gate', 'pmos_right.drain', 'pmos_right.source']) {
       const id = netOf(n);
@@ -131,7 +149,13 @@ export function getActiveStageBlocks(cfg: MiniMosbiusConfig, netlist: NetlistRes
     }
     blocks.push({ id: 'pmos_right', label: 'PMOS Right', nets: [...nets], ioBias: 1 });
   }
-  if (placed.nmos_right || nr.gate.length > 0 || nr.drain.length > 0 || Boolean(nr.gnd_tie?.closed)) {
+  if (
+    placed.nmos_right ||
+    nr.gate.length > 0 ||
+    nr.drain.length > 0 ||
+    nr.source.length > 0 ||
+    Boolean(nr.gnd_tie?.closed)
+  ) {
     const nets = new Set<string>();
     for (const n of ['nmos_right.gate', 'nmos_right.drain', 'nmos_right.source']) {
       const id = netOf(n);

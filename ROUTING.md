@@ -83,7 +83,7 @@ All anchors sharing a netlist connected component (excluding co-located duplicat
 3. **Same-column vertical net:** Single straight vertical segment.
 4. **Single right-to-right pair** (e.g. left breadboard pad `dir='right'` → far-side `dir='right'` port on the next column, such as `ua[4]` → `OTA 2B`):
    - Leads out horizontally by `PIN_CLEARANCE = 16 px` on both sides.
-   - Drops cleanly **below** the module box along `yTrack = baseTrackY + (trackSlot % 5) * 14` (`baseTrackY = 398` in `SwimlanesView`).
+   - Drops cleanly **below** the module box along compact tracks (`baseTrackY = 392`, `LOWER_SLOTS = 4`, `LOWER_STRIDE = 9 px`), clamped to `bounds.maxY`.
 5. **Single straight horizontal pair** (`|src.y - dst.y| < 2`): Direct horizontal line.
 6. **General multi-pin adjacent net:** Vertical trunk centered in the horizontal gap between `src` and the nearest right-side target; junction dot if `>= 2` right targets.
 
@@ -93,7 +93,7 @@ All anchors sharing a netlist connected component (excluding co-located duplicat
   - **Upper channel (`useTopTrack`):** Selected when the net has at least one `top` pin and no `bottom` pin.
     - Preferred Y sits above the highest `top` or `left`/`right` anchor (`>= 82`).
     - **Obstacle avoidance (`hitsIntermediateBox`):** If `preferredY` intersects any intermediate stage's `BoxObstacle` (`obs.colIndex > minCol && obs.colIndex < maxCol`), the track lifts onto the **top highway** at `yTrack = 76 - (topTrackSlot % 2) * 10` to clear tall cards (`ota_5t`, `pmos_dp`, `nmos_dp`).
-  - **Lower channel:** All other non-adjacent nets use `yTrack = baseTrackY + (trackSlot % 5) * 14` (`baseTrackY = 398`).
+  - **Lower channel:** All other non-adjacent nets use `yTrack = Math.min(baseTrackY + (trackSlot % 4) * 9, bounds.maxY)` (`baseTrackY = 392`, `bounds.maxY = 416` when the lower `IBIAS` rail is active, otherwise `423`).
 - **Same-net vertical trunk clustering:** Close vertical drops belonging to the same net (`<= CLUSTER_DIST = 36 px`) are merged into a single averaged vertical trunk.
 - **Junction dots:** Drawn wherever `degree >= 3` on a trunk, and where intermediate trunks meet `yTrack`.
 
@@ -101,22 +101,28 @@ All anchors sharing a netlist connected component (excluding co-located duplicat
 
 ## 5. Parallel Separation & Wire Crossing Hops
 
-1. **Collinear / Parallel Separation**
-   - Across different nets, any horizontal or vertical segments closer than `SEP_TOL = 8 px` that overlap in 1D are pushed apart in steps of `SEP_STEP = 12 px` (up to 8 steps).
+1. **Bounded Collinear / Parallel Separation**
+   - Across different nets, any horizontal or vertical segments closer than `SEP_TOL = 7 px` that overlap in 1D are pushed apart in steps of `SEP_STEP = 8 px` (up to 8 steps), strictly clamped within `RouteBounds` (`minX..maxX`, `minY..maxY`).
+   - If the lower corridor is completely saturated, the horizontal segment promotes to a free upper-highway lane (`y ∈ {76, 68, 84}`).
+   - On the right half of the canvas, vertical separation tries **inward** shifts first (when clear of `BoxObstacle` X-extents) so right-edge drops never clip `svgW` (`totalCols * COL_W + 48`).
    - Endpoints are reconnected with short orthogonal jogs to keep every wire continuous.
 2. **Crossing Detection & Bump Arcs**
    - True orthogonal crossings (horizontal segment of wire A intersecting vertical segment of wire B strictly inside both extents with a 2 px margin) are recorded.
-   - Crossings against **static vertical drops** (`VGND` rail ties and any vertical `IBIAS` segments, passed via `extraVerticals`) are also detected.
+   - Crossings against **static vertical drops** (`VGND` rail ties, `cfg_bus_pwr` `VGND` drops, and any vertical `IBIAS` segments, passed via `extraVerticals`) are also detected.
    - The horizontal wire receives a smooth **upward semicircular hop arc** (`BUMP_R = 6 px`, SVG `A 6 6 0 0 1`) so neither wire is interrupted.
 
 ---
 
-## 6. Separate Fixed Layers
+## 6. Separate Fixed Layers & Explicit `.source` / Power-Tie Ports
 
 - **`IBIAS` dashed wire (`data-testid="ibias-wires-layer"`):**
   - **Direct horizontal:** Single unblocked target with `|target.y - ua0Y| <= 2` draws a straight horizontal dashed line.
-  - **Direct inter-column step:** Single unblocked target with a vertical offset steps directly in the inter-column gap (`midX = (ua0PadX + target.x) / 2`) without dropping down to `railY = 420`.
-  - **Multi-target / blocked lower rail:** Drops from `ua[0]` (`x = ua0PadX + 10`) down to `railY = 420` (above `VGND = 432`), runs right, and rises just outside each target box's left edge (`t.x - 10`).
+  - **Direct inter-column step:** Single unblocked target with a vertical offset steps directly in the inter-column gap (`midX = ibiasOnly.x - 16` when `colIndex > 1`, else midpoint) without dropping down to `ibiasRailY = 424`. Obstacles are checked with exact `BoxObstacle` `x1..x2` bounds and ignore `o.colIndex >= ibiasOnly.colIndex` to prevent self-blocking.
+  - **Multi-target / blocked lower rail:** Drops from `ua[0]` (`x = ua0PadX + 10`) down to `ibiasRailY = 424` (8 px above `VGND = 432`), runs right, and rises just outside each target box's left edge (`t.x - 10`).
   - Any vertical `IBIAS` segments are passed into `routeSignalWires` via `extraVerticals` so horizontal signal wires hop cleanly over them.
+- **Explicit `.source` Ports (Standalone FETs & Stacked Active Loads):**
+  - When a FET's rail tie (`vdd_tie` / `gnd_tie`) is open, its opposite vertical edge renders a `.source` stub and dropdown pill (including a `VAPWR (Tie)` / `VGND (Tie)` option). FETs with explicit bus-routed `.source` terminals are excluded from `cmos_inverter` composite grouping so `tt_transmission_gate` decomposes cleanly into `pmos_left` + `nmos_left`.
+- **Visual `cfg_bus_pwr` Power-Tie Drops (`data-testid="bus-power-ties-layer"`):**
+  - Top/bottom terminal pills whose net has `hasVapwr` or `hasVgnd` render a direct vertical drop to `RAIL_TOP_Y = 56` (`#dc2626`) or `RAIL_BOT_Y = 432` (`#1e293b`, also added to `vgndVerticals` for crossing hop arcs) with a `r="3"` rail tie dot.
 - **Power & Ground rail ties:** Vertical `VAPWR` (`y = 56`) and `VGND` (`y = 432`) drops rendered directly inside each device card; `VGND` drops are passed via `extraVerticals` for crossing hop arcs.
 - **External off-chip feedback loop:** Dashed line under `VGND` (`y = 464`) when `offchip_rc` and `ua[5]` are both active.

@@ -15,12 +15,13 @@ describe('Top 15 Two-Transistor Presets', () => {
   });
 
   for (const preset of TWO_TRANSISTOR_PRESETS) {
-    it(`compiles ${preset.id} cleanly with zero hard DRC errors`, () => {
+    it(`compiles ${preset.id} cleanly with zero DRC errors or warnings`, () => {
       const cfg = createTwoTransistorPreset(preset.id);
       const net = extractNetlist(cfg);
       const drc = runDrc(cfg, net);
       expect(drc.hasHardBlock).toBe(false);
       expect(drc.errorCount).toBe(0);
+      expect(drc.warningCount).toBe(0);
       const compiled = compileBitstream(cfg, drc);
       expect(compiled.flashable).toBe(true);
       expect(compiled.hex_48).toMatch(/^[0-9a-f]{48}$/);

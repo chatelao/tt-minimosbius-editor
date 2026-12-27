@@ -1063,3 +1063,195 @@ Opening the `Simulation` tab (or clicking **`Auto-Setup Bench from Circuit`**) i
 2. **Playwright E2E Additions (`tests/e2e/studio.spec.ts`):**
    - Switch to `Simulation` tab on Mini-555 & CMOS Inverter templates, verify `<svg data-testid="sim-plot-svg">` renders non-empty `<path data-sim-trace="...">` curves, switch Process Deck to `CMOS5L (5.0V)` (verifying `5.0V` sweep range), toggle between `Kennkurven (DC)` and `Oscilloscope (Tran)`, edit a Signal Generator parameter, and confirm `Offline single-file dist/index.html loads with zero network requests` still passes with `0` console/page errors and `dist/index.html < 550 KB`.
 
+---
+
+## 17. Signed-Off Template Audit Remediation Plan — Implementation Brief for Gemini Hydrogen
+
+> **Audit Scope:** All **41** entries in the `Load Template` dropdown (`1` Blank + `4` Core & Utility + `21` TT06 Silicon Labs & Circuit Cookbook + `15` Two-Transistor Building Blocks), audited via automated Playwright full-DOM geometry + visual screenshot inspection at `1440 × 860`.
+> **Review Status:** **`REVIEWED, CORRECTED (C1–C6) & SIGNED OFF FOR GEMINI HYDROGEN IMPLEMENTATION`**
+> **Strict Non-Regression Invariants:**
+> - **NEVER** modify `createMini555Preset()` (`4f0000007020000004000000000000000120080800844034`), `createCmosInverterPreset()`, `createMini555WarningDemoPreset()`, `BITSTREAM_EXAMPLES` (`src/hardware/bitstream-examples.ts`), `HARDWARE_MAP` (`170` switches + `22` sizing bits = `192` bits), or `minimosbius-config-0.5.schema.json`.
+> - Offline single-file bundle `dist/index.html` must continue loading over `file://` with zero network requests and `< 550 KB` total size.
+
+---
+
+### 17.1 Six Critical Review Corrections Applied Before Sign-Off (C1–C6)
+
+During technical review of the initial draft plan against all 41 screenshots and the codebase, six omissions/root-cause refinements were identified and folded into this signed-off specification:
+
+1. **C1 — Missing `.source` Terminals & `cfg_bus_pwr` Rail Drops Affect 12/41 Templates (Not Just 2):**
+   - **Standalone FET `.source`:** Missing in `05_hex_lab1_nmos_iv` (`5A`), `11_hex_nmos_source_follower` (`3AB`), `12_hex_nmos_cascode` (`3B`), `23_hex_ex15_superdiode` (`2B`), `24_hex_ex16_sample_hold` (`3A`), `25_hex_ex17_vi_converter` (`2B`), `33_tt_sf_nmos` (`3AB`), `34_tt_sf_pmos` (`3AB`), `39_tt_transmission_gate` (`5A`), `40_tt_cascode_nmos` (`3B`), and `41_tt_cascode_pmos` (`3B`).
+   - **Stacked Active-Load NMOS `.source`:** Missing in `10_hex_ex4_common_gate`, where `mirp_a` + `nmos_left` collapse into `Active Load (mirp_a / nmos_left)` and `nmos_left.source = ['5A']` (`gnd_tie = false`) left `ua[3]` (`5A`) completely disconnected!
+   - **Bus Power Ties (`cfg_bus_pwr`):** In `11_hex_nmos_source_follower` (`4A_VAPWR`), `23_hex_ex15_superdiode` (`1B_VAPWR`), `33_tt_sf_nmos` (`4A_VAPWR`), and `34_tt_sf_pmos` (`VGND` tie), power-tied drain pills floated with no visual rail wire to `VAPWR` (`y = 56`) or `VGND` (`y = 432`).
+   - **PMOS Top-Edge `.source` Pill vs. Card Title:** In `SwimlanesView.tsx:1935`, standalone PMOS titles sit at `y = boxTop + 15` (`131`), which overlaps a top-edge `.source` pill (`boxTop + 16.5 = 132.5`). Whenever a standalone PMOS renders a top-edge `.source` pill, its title `y` must shift to `cy - 31` (`143`) with a white `<rect>` background mask (matching NMOS).
+2. **C2 — `presets.ts` Open Question Resolved (`tt_transmission_gate` & `tt_sf_pmos` Approved for Fix):**
+   - Verified against `tests/unit/presets.test.ts` and `tests/e2e/samples-50.ts`: neither file pins hex strings for `TWO_TRANSISTOR_PRESETS`, and `samples-50.ts` does not reference `createTwoTransistorPreset` at all.
+   - Both presets are signed off for DRC cleanup (§17.5), and `presets.test.ts` will additionally assert `expect(drc.warningCount).toBe(0)` across all 15 `TWO_TRANSISTOR_PRESETS`.
+3. **C3 — Exact Right-Edge SVG Overflow Mechanism on `18_hex_ex14_diff_pga` (`svgW` Right Gutter + `RouteBounds`):**
+   - On `ex14_diff_pga`, the last column is `NMOS Diff Pair` (`boxRight = x0 + 218`, no `offchip_out` column), with `svgW = totalCols * 232 + 24`. Both `4B` (`right.drain`) and `2B` (`right.gate`) exit right to `lx = x0 + 241`, leaving `-3 px` to `svgW` before `separateParallelSegments` even runs—and `separateParallelSegments` then shifts `2B` by `+12 px` (`origX + step * SEP_STEP`) outside the SVG viewBox!
+   - Fix requires **both** increasing right SVG margin to `svgW = Math.max(940, totalCols * COL_W + 48)` in `SwimlanesView.tsx:331` **and** enforcing `RouteBounds` (`minX`, `maxX`, `minY`, `maxY`) inside `wire-router.ts`.
+4. **C4 — `tt_transmission_gate` Decomposition Out of `cmos_inverter`:**
+   - In `auto-order.ts:89-97`, `plUsed`/`nlUsed` must include `pl.source.length > 0` / `nl.source.length > 0`, and `cmos_inverter` grouping must require `pl.source.length === 0 && nl.source.length === 0`. When either FET uses a bus-routed `.source`, `pmos_left` and `nmos_left` render as two clean standalone FET columns (requiring zero bespoke composite card geometry).
+5. **C5 — Exact `BoxObstacle` Horizontal Span (`x1`, `x2`) & `ibiasTargets.colIndex`:**
+   - Fixes self-blocking `IBIAS` detours in `08_hex_lab5b_cs_active` and `10_hex_ex4_common_gate` where `oLeft = x0 + 14` falsely overlapped `ibiasOnly.x = x0 + 26`.
+6. **C6 — Verified `48 px` Left-of-Capacitor Clearance for `C_ext` & Left-Aligned `cmos_inverter` Sub-Headers:**
+   - In `offchip_rc`, moving `C_ext` / `(10nF)` to `x = x0 + 60` (`text-anchor="end"`) leaves `12–14 px` inside the `x0 + 18` dashed border and `26 px` clear of `ua[0]`'s label mask (`x0 + 86`).
+   - In `cmos_inverter`, left-aligning `PMOS Pull-Up [pmos_left]` and `NMOS Pull-Down [nmos_left]` at `x = boxLeft + 10` (`font-size="9.2"`) with a compact white mask clears the `×` remove buttons (`x = x0 + 180..197`) by `> 16 px`.
+
+---
+
+### 17.2 Issue 1 — Lower/Right Wire Channel Bounds & Track Packing (`src/core/wire-router.ts`, `src/components/views/SwimlanesView.tsx`)
+
+**Affected Templates (10):** `14_hex_ex6_instrumentation_amp`, `16_hex_ex9_11_gm_c`, `17_hex_ex13_schmitt_trigger`, `18_hex_ex14_diff_pga`, `19_hex_ex20_ring_vco`, `21_hex_ex7_folded_cascode`, `22_hex_ex8_current_amp`, `23_hex_ex15_superdiode`, `25_hex_ex17_vi_converter`, `26_hex_ex18_current_conveyor`.
+
+1. **Extend `RouteBounds` in [`src/core/wire-router.ts`](src/core/wire-router.ts):**
+   ```ts
+   export interface RouteBounds {
+     minX: number;
+     maxX: number;
+     minY: number;
+     maxY: number;
+   }
+   ```
+   Add optional `bounds?: RouteBounds` parameter to `routeSignalWires(..., bounds?: RouteBounds)`.
+2. **Compact Lower-Channel Track Allocation (`wire-router.ts` lines 166, 206):**
+   - Replace `(trackSlot % 5) * 14` (which spanned `56 px` and overflowed `VGND = 432`) with a `9 px` stride across `4` slots (`const LOWER_STRIDE = 9; const LOWER_SLOTS = 4;`), clamped to `bounds?.maxY`:
+     ```ts
+     const rawY = baseTrackY + (trackSlot % LOWER_SLOTS) * LOWER_STRIDE;
+     const yTrack = bounds ? Math.min(rawY, bounds.maxY) : rawY;
+     ```
+   - In [`SwimlanesView.tsx`](src/components/views/SwimlanesView.tsx):
+     - Increase `svgW` right gutter (`line 331`): `const svgW = Math.max(940, totalCols * COL_W + 48);`
+     - When `ibiasUsesLowerRail` (`showUa0Pad && ibiasTargets.length > 0 && !ibiasDirectHoriz && !ibiasDirectStep`), place the `IBIAS` lower rail at `railY = 424` (`8 px` above `VGND = 432`), set `baseTrackY = 392`, and pass:
+       ```ts
+       bounds = {
+         minX: 10,
+         maxX: svgW - 10,
+         minY: RAIL_TOP_Y + 8, // 64
+         maxY: ibiasUsesLowerRail ? 416 : 423,
+       }
+       ```
+       (Four lower tracks sit at `392, 401, 410, 416/419`, strictly above `IBIAS = 424` and `VGND = 432`!)
+3. **Bounds-Aware `separateParallelSegments` (`wire-router.ts` lines 375–470):**
+   - Reduce `SEP_TOL = 7` and `SEP_STEP = 8` so separated tracks fit cleanly inside the `28–35 px` lower corridor without colliding.
+   - Inside horizontal `collides(y)`: immediately return `true` if `bounds && (y < bounds.minY || y > bounds.maxY)`. For lower-channel segments (`origY >= baseTrackY - 4`), try **upward** offsets (`origY - step * SEP_STEP`, down to `389`) before downward offsets, and if all bounded lower slots collide, promote `chosenY` to a free upper-highway lane in `[66, 86]`!
+   - Inside vertical `collides(x)`: immediately return `true` if `bounds && (x < bounds.minX || x > bounds.maxX)`. When `origX > (bounds.minX + bounds.maxX) / 2` (right half of schematic, e.g. `ex14_diff_pga`), test **inward** (`origX - step * SEP_STEP`) before outward (`origX + step * SEP_STEP`) when clear of card borders, and never exceed `bounds.maxX` (`svgW - 10`).
+
+---
+
+### 17.3 Issue 2 — Standalone & Active-Load `.source` Terminals, `tt_transmission_gate` Split & `cfg_bus_pwr` Rail Drops (`src/core/auto-order.ts`, `src/components/views/SwimlanesView.tsx`)
+
+**Affected Templates (12):** `05`, `10`, `11`, `12`, `23`, `24`, `25`, `33`, `34`, `39`, `40`, `41`.
+
+1. **Stage Discovery & Composite Guard ([`src/core/auto-order.ts`](src/core/auto-order.ts) lines 87–148):**
+   - Include `.source.length > 0` in device activity flags:
+     - `plUsed`: add `|| pl.source.length > 0`
+     - `nlUsed`: add `|| nl.source.length > 0`
+     - `pmos_right` (`line 126`): add `|| pr.source.length > 0`
+     - `nmos_right` (`line 134`): add `|| nr.source.length > 0`
+   - Guard `cmos_inverter` composite grouping (`line 92`):
+     ```ts
+     const hasExplicitSourceBus = pl.source.length > 0 || nl.source.length > 0;
+     const shareGateOrDrain =
+       plUsed &&
+       nlUsed &&
+       !hasExplicitSourceBus &&
+       (pl.gate.some((b) => nl.gate.includes(b)) || pl.drain.some((b) => nl.drain.includes(b)));
+     ```
+     This keeps true CMOS inverters (`03`, `27`, `28`, `29`, `mini555`) grouped as `cmos_inverter`, while automatically decomposing `tt_transmission_gate` (`39`) into clean `pmos_left` + `nmos_left` columns with visible `G`, `D`, and `S` ports!
+2. **Standalone FET `.source` Anchor, Stub & Pill ([`src/components/views/SwimlanesView.tsx`](src/components/views/SwimlanesView.tsx) lines 560–583 & 1925–2015):**
+   - Let `railTieClosed = Boolean(isPmos ? fet.vdd_tie?.closed : fet.gnd_tie?.closed)`.
+   - When `!railTieClosed`:
+     - Register `PinAnchor` `${fetId}.source` at:
+       - `x: sdX`
+       - `y: isPmos ? boxTop - PILL_H * 0.25 + 2 : boxBot + PILL_H * 0.25 - 2`
+       - `dir: isPmos ? 'top' : 'bottom'`
+       - `bus: fet.source[0] ?? null`
+       - `colIndex: colIdx`
+     - Draw internal source stub `<line x1={sdX} y1={isPmos ? boxTop : cy + 26} x2={sdX} y2={isPmos ? cy - 26 : boxBot} stroke="#334155" stroke-width="1.8" />`.
+     - Shift standalone title `y` to `cy - 31` for **both** NMOS and open-`vdd_tie` PMOS (`y={isPmos && railTieClosed ? boxTop + 15 : cy - 31}`), with a white `<rect x={boxLeft + 6} y={(isPmos && railTieClosed ? boxTop + 15 : cy - 31) - 10} width={COL_W - 84} height="13" rx="2" fill="#ffffff" />` mask drawn **after** vertical internal stubs so `sdX` never strikes through `titleText`!
+     - Push `renderWirePillDropdown` for `terminal: 'source'` (`terminalNode: '${fetId}.source'`, `currentBus: fet.source[0]`, `ariaLabel: '${fetId} Source Bus'`, `x: sdX`, `y: isPmos ? boxTop : boxBot`, `edge: isPmos ? 'top' : 'bottom'`).
+     - In `renderWirePillDropdown`, when `opts.terminal === 'source'`, include `<option value="RAIL_TIE">{isPmos ? 'VAPWR (Tie)' : 'VGND (Tie)'}</option>` so users editing from `Blank Matrix` can also close `vdd_tie`/`gnd_tie` directly from the source pill!
+   - Also update `resolveFetFacing` (`SwimlanesView.tsx` lines 385–415): include `fet.source[0]` alongside `fet.drain[0]` in the tie-breaker when `gate` has no directional preference.
+3. **Stacked Active-Load NMOS `.source` Anchor, Stub & Pill (`SwimlanesView.tsx` lines 631–668 & 2370–2412):**
+   - In `stackedPairs` (`Active Load (mirp_a / nmos_left)` — e.g. `10_hex_ex4_common_gate`):
+     - When `!fet.gnd_tie?.closed`:
+       - Register `PinAnchor` `${pair.fetId}.source` at `x: cx`, `y: 388 + PILL_H * 0.25 - 2`, `dir: 'bottom'`, `bus: fet.source[0] ?? null`, `colIndex: colIdx`.
+       - Draw vertical source stub `<line x1={cx} y1={352} x2={cx} y2={388} stroke="#334155" stroke-width="1.8" />`.
+       - Push `renderWirePillDropdown` at `x: cx`, `y: 388`, `deviceId: pair.fetId`, `terminal: 'source'`, `terminalNode: '${pair.fetId}.source'`, `currentBus: fet.source[0]`, `ariaLabel: '${pair.fetId} Source Bus'`, `edge: 'bottom'`.
+4. **Visual `cfg_bus_pwr` Power-Tie Rail Drops (`1B_VAPWR`, `4A_VAPWR`, `6B_VAPWR`, `2A_VGND`, `5B_VGND`, `6A_VGND`):**
+   - For any `top`-directed `PinAnchor` whose net has `netlist.nets[netId]?.hasVapwr` (e.g. `4A` on `nmos_left.drain` in `11_hex_nmos_source_follower` & `33_tt_sf_nmos`; `1B` on `nmos_right.drain` in `23_hex_ex15_superdiode`), draw a `#dc2626` vertical power drop from `RAIL_TOP_Y` (`56`) down to the pill's top outer edge (`anchor.y`) with a `r="3"` `#dc2626` tie dot on `RAIL_TOP_Y`!
+   - For any `bottom`-directed `PinAnchor` whose net has `netlist.nets[netId]?.hasVgnd` (e.g. `6A` on `pmos_left.drain` in `34_tt_sf_pmos`), draw a `#1e293b` vertical ground drop from the pill's bottom outer edge (`anchor.y`) down to `RAIL_BOT_Y` (`432`) with a `r="3"` `#1e293b` tie dot on `RAIL_BOT_Y` (and register its segment in `vgndVerticals` so any lower-channel horizontal wire hops cleanly over it!).
+
+---
+
+### 17.4 Issue 3 — Single-Target `IBIAS` Self-Blocking Bug (`src/components/views/SwimlanesView.tsx`, `src/core/wire-router.ts`)
+
+**Affected Templates:** `08_hex_lab5b_cs_active`, `10_hex_ex4_common_gate` (and any narrow card in column 1 receiving `IBIAS`).
+
+1. Extend `BoxObstacle` in [`src/core/wire-router.ts`](src/core/wire-router.ts) with optional exact X bounds:
+   ```ts
+   export interface BoxObstacle {
+     colIndex: number;
+     x1?: number;
+     x2?: number;
+     y1: number;
+     y2: number;
+   }
+   ```
+2. Populate `x1` and `x2` on every `boxObstacles.push(...)` in [`SwimlanesView.tsx`](src/components/views/SwimlanesView.tsx) (`x0 + 14 .. x0 + COL_W - 14` for wide OTA/DiffPair cards; `x0 + 26 .. x0 + COL_W - 26` for standalone FETs, current sources, `cmos_inverter`, and stacked Active Loads), and store `colIndex` on each `ibiasTargets` entry (`{ colIndex: colIdx, x, y }`).
+3. Fix `ibiasBlocked` (`SwimlanesView.tsx` lines 926–934):
+   ```ts
+   const ibiasBlocked =
+     ibiasOnly !== null &&
+     boxObstacles.some((o) => {
+       if (o.colIndex >= ibiasOnly.colIndex) return false;
+       const oLeft = o.x1 ?? 12 + o.colIndex * COL_W + 14;
+       const oRight = o.x2 ?? 12 + (o.colIndex + 1) * COL_W - 14;
+       const loY = Math.min(ua0Y, ibiasOnly.y);
+       const hiY = Math.max(ua0Y, ibiasOnly.y);
+       return oRight > ua0PadX + 4 && oLeft < ibiasOnly.x - 4 && hiY >= o.y1 && loY <= o.y2;
+     });
+   ```
+   And when `ibiasDirectStep` routes across empty columns, place its vertical step in the inter-column gutter right before the target column (`const midX = Math.round(ibiasOnly.x - 16)` when `ibiasOnly.colIndex > 1`, else `Math.round((ua0PadX + ibiasOnly.x) / 2)`).
+
+---
+
+### 17.5 Issue 4 — SVG Text Label Overlap Cleanup (`src/components/views/SwimlanesView.tsx`)
+
+1. **`offchip_rc` `C_ext (10nF)` vs. `ua[0] · K / IBIAS` (`01_mini555`, `02_mini555_warning`, lines 1478–1483):**
+   - Move `C_ext` and `(10nF)` to the **left** of the capacitor plates (`x1 = x0 + 66..90`), right-aligned at `x = x0 + 60`, `text-anchor="end"`, `font-size="9.5"` / `"8.5"` (`x0 + 30 .. x0 + 60`, giving `12 px` padding inside the `x0 + 18` breadboard border and `26 px` separation from `ua[0]`'s label box at `x0 + 86`).
+2. **`cmos_inverter` Sub-Card Titles vs. `×` Remove Buttons (`01`, `02`, `03`, `27`, `28`, `29`, lines 1751–1754 & 1796–1798):**
+   - Change `PMOS Pull-Up [pmos_left]` and `NMOS Pull-Down [nmos_left]` from centered `x={cx}` (`font-size="10"`, which extended to `x0 + 189` under the `×` button at `x0 + 180`) to left-aligned `x={boxLeft + 10}`, `text-anchor="start"`, `font-size="9.2"`, with white mask `<rect x={boxLeft + 8} y={124} width={COL_W - 88} height="15" rx="3" fill="#ffffff" />` (and matching mask at `y={278}` for NMOS), leaving `> 16 px` clear before the `×` button!
+
+---
+
+### 17.6 Issue 5 — Signed-Off Preset Fixes in `src/hardware/presets.ts` (`tt_transmission_gate` & `tt_sf_pmos`)
+
+1. **`tt_transmission_gate` ([`src/hardware/presets.ts`](src/hardware/presets.ts) lines 471–482):**
+   - Update `cfg.studio_ui.stage_order = ['pmos_left', 'nmos_left'];`
+   - Add `cfg.buses.center_bridges['2A_2B'].closed = true;` so `pmos_left.gate` (`2A` → `2AB`) is driven from `ua[4]` (`2B`, `CLK_bar`), while `nmos_left.gate` (`3A`) is driven from `ua[2]` (`3A`, `CLK`), `drain = 1A` (`ua[1]`), and `source = 5A` (`ua[3]`). Result: **`DRC OK` (`0` errors, `0` warnings)**.
+2. **`tt_sf_pmos` ([`src/hardware/presets.ts`](src/hardware/presets.ts) lines 399–413):**
+   - Change `f.pmos_left.drain = ['6A'];` (instead of `['5A']`).
+   - Replace `cfg.buses.power_ties['5B_VGND'].closed = true;` + `cfg.buses.center_bridges['5A_5B'].closed = true;` with **`cfg.buses.power_ties['6A_VGND'].closed = true;`** (`ctrl[174]`).
+   - Because `6A` has a direct hardware `VGND` switch (`ctrl[174]`) and **no** external `ua` pad (unlike `5A` = `ua[3]`), `pmos_left`'s common-drain node ties cleanly to `VGND` in `1× R_on` hop without shorting an external pad to ground! Result: **`DRC OK` (`0` errors, `0` warnings)**.
+
+---
+
+### 17.7 Mandatory Acceptance Gates & Verification Suite for Gemini Hydrogen
+
+1. **Unit Tests (`npm test` — Vitest):**
+   - Update/add tests in [`tests/unit/routing.test.ts`](tests/unit/routing.test.ts):
+     - Assert 5+ concurrent lower-channel nets with `RouteBounds` (`maxY: 416`, `maxX: 960`) produce **zero** segments with `y > 416` or `x > 960`, and zero un-hopped parallel overlaps.
+     - Assert `getActiveStageBlocks` decomposes `tt_transmission_gate` into `['pmos_left', 'nmos_left']` while keeping `createCmosInverterPreset()` grouped as `['cmos_inverter']`.
+   - Strengthen [`tests/unit/presets.test.ts`](tests/unit/presets.test.ts):
+     - Assert `expect(drc.errorCount).toBe(0)` **and** `expect(drc.warningCount).toBe(0)` across all **15** `TWO_TRANSISTOR_PRESETS`.
+   - Sync [`ROUTING.md`](ROUTING.md) sections 1, 4, 5, and 6 with the new `RouteBounds`, compact lower-channel stride, `.source` ports, and `cfg_bus_pwr` rail ties.
+2. **End-to-End & Full 41-Template Visual/Geometry Audit (`npm run build && npm run test:e2e`):**
+   - Add an E2E test in [`tests/e2e/studio.spec.ts`](tests/e2e/studio.spec.ts) verifying `tt_transmission_gate`, `tt_cascode_nmos`, and `hex:ex14_diff_pga` render `.source` dropdowns (`[data-wire-dropdown$=".source"]`), `DRC OK` status pills, and routed wires strictly inside the SVG `viewBox`.
+   - Re-run the 41-template Playwright screenshot + DOM geometry verifier across every option in `Load Template` and confirm:
+     - **`0 / 41`** console or page errors
+     - **`0 / 41`** SVG elements overflowing `viewBox` (`x < 0`, `x > svgW`, `y < 0`, `y > SVG_H`)
+     - **`0 / 41`** signal wires encroaching on `VGND` (`y > 424` excluding intentional `VGND` drops / Mini-555 `y = 464` dashed feedback loop)
+     - **`0 / 41`** SVG text-to-text or text-to-button bounding-box collisions
+     - **`40 / 41`** templates `DRC OK` (`1 / 41` intentional `mini555_warning` demo).

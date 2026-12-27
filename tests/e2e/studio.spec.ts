@@ -324,4 +324,43 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     await page.getByRole('tab', { name: 'Oscilloscope (Tran)' }).click();
     await expect(page.getByTestId('sim-kpi-bar')).toContainText('V_pp:');
   });
+
+  test('renders source pills on transmission gate and cascode and keeps diff PGA wires inside SVG viewBox', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 860 });
+    await page.goto('/');
+
+    // Transmission gate splits into standalone PMOS + NMOS with .source pills and DRC OK
+    await page.getByLabel('Load Template').selectOption('tt_transmission_gate');
+    await expect(page.getByTestId('global-status-pill')).toContainText('DRC OK');
+    await expect(page.locator('[data-wire-dropdown="pmos_left.source"]')).toBeVisible();
+    await expect(page.locator('[data-wire-dropdown="nmos_left.source"]')).toBeVisible();
+
+    // Cascode NMOS exposes nmos_right.source pill and DRC OK
+    await page.getByLabel('Load Template').selectOption('tt_cascode_nmos');
+    await expect(page.getByTestId('global-status-pill')).toContainText('DRC OK');
+    await expect(page.locator('[data-wire-dropdown="nmos_right.source"]')).toBeVisible();
+
+    // ex14_diff_pga keeps all routed signal wire vertices strictly inside SVG viewBox
+    await page.getByLabel('Load Template').selectOption('hex:ex14_diff_pga');
+    const outOfBounds = await page.evaluate(() => {
+      const svg = document.querySelector('svg[aria-label="Current-Flow Swimlanes Schematic"]')!;
+      const [, , vbW, vbH] = (svg.getAttribute('viewBox') ?? '0 0 0 0').split(/\s+/).map(Number);
+      const bad: string[] = [];
+      for (const path of svg.querySelectorAll('[data-wire-net]')) {
+        const d = path.getAttribute('d') ?? '';
+        const coords = [...d.matchAll(/[ML]\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g)];
+        for (const m of coords) {
+          const x = Number(m[1]);
+          const y = Number(m[2]);
+          if (x < 0 || x > vbW! || y < 0 || y > vbH!) {
+            bad.push(`${path.getAttribute('data-wire-bus')}:(${x},${y})/${vbW}x${vbH}`);
+          }
+        }
+      }
+      return bad;
+    });
+    expect(outOfBounds).toHaveLength(0);
+  });
 });

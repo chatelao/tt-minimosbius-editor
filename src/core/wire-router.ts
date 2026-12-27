@@ -33,8 +33,17 @@ export interface WireCrossing {
 
 export interface BoxObstacle {
   colIndex: number;
+  x1?: number;
+  x2?: number;
   y1: number;
   y2: number;
+}
+
+export interface RouteBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
 }
 
 export interface WireRouteResult {
@@ -53,6 +62,7 @@ export function routeSignalWires(
   baseTrackY = 390,
   obstacles: BoxObstacle[] = [],
   extraVerticals: Array<{ x: number; y1: number; y2: number }> = [],
+  bounds?: RouteBounds,
 ): WireRouteResult {
   // Group anchors by netId (ignoring unconnected single-anchor nets)
   const byNet = new Map<string, PinAnchor[]>();
@@ -204,7 +214,10 @@ export function routeSignalWires(
         const PIN_CLEARANCE = 16;
         const lx = src.x + PIN_CLEARANCE;
         const rx = t.x + PIN_CLEARANCE;
-        const yTrack = baseTrackY + (trackSlot % 5) * 14;
+        const LOWER_SLOTS = 4;
+        const LOWER_STRIDE = 9;
+        const rawY = baseTrackY + (trackSlot % LOWER_SLOTS) * LOWER_STRIDE;
+        const yTrack = bounds ? Math.min(rawY, bounds.maxY) : rawY;
         trackSlot++;
         addSeg(src.x, src.y, lx, src.y);
         addSeg(lx, src.y, lx, yTrack);
@@ -283,7 +296,10 @@ export function routeSignalWires(
         }
         topTrackSlot++;
       } else {
-        yTrack = baseTrackY + (trackSlot % 5) * 14;
+        const LOWER_SLOTS = 4;
+        const LOWER_STRIDE = 9;
+        const rawY = baseTrackY + (trackSlot % LOWER_SLOTS) * LOWER_STRIDE;
+        yTrack = bounds ? Math.min(rawY, bounds.maxY) : rawY;
         trackSlot++;
       }
 
@@ -364,8 +380,8 @@ export function routeSignalWires(
 
   // Separate any collinear or overly close parallel horizontal/vertical segments between different nets
   // so two unconnected wires always maintain clear visual distance.
-  const SEP_TOL = 8; // treat segments within 8px as too close
-  const SEP_STEP = 12; // minimum parallel spacing between separated wires
+  const SEP_TOL = 7; // treat segments within 7px as too close
+  const SEP_STEP = 8; // minimum parallel spacing between separated wires
   const segsOverlap1D = (a1: number, a2: number, b1: number, b2: number): boolean => {
     const loA = Math.min(a1, a2);
     const hiA = Math.max(a1, a2);
@@ -373,6 +389,16 @@ export function routeSignalWires(
     const hiB = Math.max(b1, b2);
     return Math.min(hiA, hiB) - Math.max(loA, loB) > 1;
   };
+  const midCanvasX = bounds ? (bounds.minX + bounds.maxX) / 2 : Infinity;
+  const vertHitsBox = (x: number, y1: number, y2: number): boolean =>
+    obstacles.some(
+      (obs) =>
+        obs.x1 !== undefined &&
+        obs.x2 !== undefined &&
+        x > obs.x1 - 2 &&
+        x < obs.x2 + 2 &&
+        segsOverlap1D(y1, y2, obs.y1, obs.y2),
+    );
 
   for (let i = 0; i < wires.length; i++) {
     const wi = wires[i]!;
@@ -385,6 +411,7 @@ export function routeSignalWires(
 
       if (isHoriz) {
         const collides = (y: number) => {
+          if (bounds && (y < bounds.minY || y > bounds.maxY)) return true;
           for (let j = 0; j < i; j++) {
             for (const other of wires[j]!.segments) {
               if (
@@ -401,15 +428,28 @@ export function routeSignalWires(
 
         if (collides(s.y1)) {
           const origY = s.y1;
+          const inLowerChannel = origY >= baseTrackY - 4;
           let targetY = origY;
           for (let step = 1; step <= 8; step++) {
-            if (!collides(origY - step * SEP_STEP)) {
-              targetY = origY - step * SEP_STEP;
+            const upY = origY - step * SEP_STEP;
+            const downY = origY + step * SEP_STEP;
+            const allowUp = !inLowerChannel || upY >= 389;
+            if (allowUp && !collides(upY)) {
+              targetY = upY;
               break;
             }
-            if (!collides(origY + step * SEP_STEP)) {
-              targetY = origY + step * SEP_STEP;
+            if (!collides(downY)) {
+              targetY = downY;
               break;
+            }
+          }
+          // If the bounded lower corridor is completely saturated, promote this segment to a free upper-highway lane
+          if (targetY === origY && inLowerChannel && bounds) {
+            for (const upperY of [76, 68, 84]) {
+              if (!collides(upperY)) {
+                targetY = upperY;
+                break;
+              }
             }
           }
           if (targetY !== origY) {
@@ -422,6 +462,7 @@ export function routeSignalWires(
         }
       } else if (isVert) {
         const collides = (x: number) => {
+          if (bounds && (x < bounds.minX || x > bounds.maxX)) return true;
           for (let j = 0; j < i; j++) {
             for (const other of wires[j]!.segments) {
               if (
@@ -438,15 +479,29 @@ export function routeSignalWires(
 
         if (collides(s.x1)) {
           const origX = s.x1;
+          const preferInward = bounds !== undefined && origX > midCanvasX;
           let targetX = origX;
           for (let step = 1; step <= 8; step++) {
-            if (!collides(origX + step * SEP_STEP)) {
-              targetX = origX + step * SEP_STEP;
-              break;
-            }
-            if (!collides(origX - step * SEP_STEP)) {
-              targetX = origX - step * SEP_STEP;
-              break;
+            const outX = origX + step * SEP_STEP;
+            const inX = origX - step * SEP_STEP;
+            if (preferInward) {
+              if (!vertHitsBox(inX, s.y1, s.y2) && !collides(inX)) {
+                targetX = inX;
+                break;
+              }
+              if (!collides(outX)) {
+                targetX = outX;
+                break;
+              }
+            } else {
+              if (!collides(outX)) {
+                targetX = outX;
+                break;
+              }
+              if (!collides(inX)) {
+                targetX = inX;
+                break;
+              }
             }
           }
           if (targetX !== origX) {
