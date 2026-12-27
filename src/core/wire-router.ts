@@ -87,6 +87,66 @@ export function routeSignalWires(
     return spanA - spanB;
   });
 
+  // River-route same-column right/left pins exiting into non-adjacent tracks:
+  // stagger lead-out X bottom-to-top (lowest/closest-to-bottom-rail pin stays innermost)
+  // so their vertical drops and horizontal exits never cross or trigger awkward separation jogs.
+  const leadXOverride = new Map<string, number>();
+  const rightByCol = new Map<number, PinAnchor[]>();
+  const leftByCol = new Map<number, PinAnchor[]>();
+  for (const [, group] of orderedNetEntries) {
+    if (group.length < 2) continue;
+    const minCol = Math.min(...group.map((a) => a.colIndex));
+    const maxCol = Math.max(...group.map((a) => a.colIndex));
+    if (maxCol - minCol <= 1) continue;
+    const hasTop = group.some((a) => a.dir === 'top');
+    const hasBot = group.some((a) => a.dir === 'bottom');
+    if (hasTop && !hasBot) continue; // upper-channel net
+    for (const a of group) {
+      if (a.dir === 'right') {
+        const list = rightByCol.get(a.colIndex) ?? [];
+        if (!list.some((x) => x.id === a.id)) list.push(a);
+        rightByCol.set(a.colIndex, list);
+      } else if (a.dir === 'left') {
+        const list = leftByCol.get(a.colIndex) ?? [];
+        if (!list.some((x) => x.id === a.id)) list.push(a);
+        leftByCol.set(a.colIndex, list);
+      }
+    }
+  }
+  const RIVER_STEP = 8;
+  for (const [, list] of rightByCol) {
+    if (list.length < 2) continue;
+    const sortedBottomUp = [...list].sort((a, b) => b.y - a.y);
+    const maxPinX = Math.max(...sortedBottomUp.map((a) => a.x));
+    const room = bounds ? Math.max(0, bounds.maxX - maxPinX) : Infinity;
+    const effStep = Number.isFinite(room) && room < 10 + (sortedBottomUp.length - 1) * RIVER_STEP
+      ? Math.max(0, Math.floor((room - 4) / Math.max(1, sortedBottomUp.length - 1)))
+      : RIVER_STEP;
+    const baseOff = Number.isFinite(room) && room < 10 + (sortedBottomUp.length - 1) * effStep
+      ? Math.max(2, room - (sortedBottomUp.length - 1) * effStep)
+      : 10;
+    sortedBottomUp.forEach((a, idx) => {
+      const raw = a.x + baseOff + idx * effStep;
+      leadXOverride.set(a.id, bounds ? Math.min(bounds.maxX, raw) : raw);
+    });
+  }
+  for (const [, list] of leftByCol) {
+    if (list.length < 2) continue;
+    const sortedBottomUp = [...list].sort((a, b) => b.y - a.y);
+    const minPinX = Math.min(...sortedBottomUp.map((a) => a.x));
+    const room = bounds ? Math.max(0, minPinX - bounds.minX) : Infinity;
+    const effStep = Number.isFinite(room) && room < 10 + (sortedBottomUp.length - 1) * RIVER_STEP
+      ? Math.max(0, Math.floor((room - 4) / Math.max(1, sortedBottomUp.length - 1)))
+      : RIVER_STEP;
+    const baseOff = Number.isFinite(room) && room < 10 + (sortedBottomUp.length - 1) * effStep
+      ? Math.max(2, room - (sortedBottomUp.length - 1) * effStep)
+      : 10;
+    sortedBottomUp.forEach((a, idx) => {
+      const raw = a.x - baseOff - idx * effStep;
+      leadXOverride.set(a.id, bounds ? Math.max(bounds.minX, raw) : raw);
+    });
+  }
+
   for (const [netId, group] of orderedNetEntries) {
     // Deduplicate co-located anchors (e.g. shared CMOS inverter drain node)
     const unique: PinAnchor[] = [];
@@ -316,6 +376,8 @@ export function routeSignalWires(
       }
 
       const rawLeads = sorted.map((a) => {
+        const override = leadXOverride.get(a.id);
+        if (override !== undefined) return { a, lx: override };
         if (a.dir === 'right') return { a, lx: a.x + PIN_CLEARANCE };
         if (a.dir === 'left') return { a, lx: a.x - PIN_CLEARANCE };
         return { a, lx: a.x };
