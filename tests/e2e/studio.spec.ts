@@ -245,24 +245,40 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     await expect(dialog).toHaveCount(0);
   });
 
-  test('URL anchor automatically tracks the 48-char bitstream and loads shared designs', async ({ page }) => {
+  test('URL anchor automatically tracks the 48-char bitstream and active pane and loads shared designs', async ({ page }) => {
     await page.goto('/');
-    await expect(page).toHaveURL(/#4f0000007020000004000000000000000120080800844034$/);
+    await expect(page).toHaveURL(/#4f0000007020000004000000000000000120080800844034&view=swimlanes$/);
 
-    // Changing a connection updates the URL hash automatically
+    // Changing a connection updates the URL hash automatically while keeping the active pane
     await page.getByLabel('PMOS Left Gate Bus').selectOption('5A');
-    await expect(page).not.toHaveURL(/#4f0000007020000004000000000000000120080800844034$/);
-    await expect(page).toHaveURL(/#[0-9a-f]{48}$/);
+    await expect(page).not.toHaveURL(/#4f0000007020000004000000000000000120080800844034&view=swimlanes$/);
+    await expect(page).toHaveURL(/#[0-9a-f]{48}&view=swimlanes$/);
 
-    // Loading a blank matrix updates hash to all zeros
+    // Switching panes updates the view parameter in the permalink
+    await page.getByRole('tablist', { name: 'Workspace Views' }).getByRole('tab', { name: 'Simulation' }).click();
+    await expect(page).toHaveURL(/#[0-9a-f]{48}&view=simulation$/);
+    await page.getByRole('tablist', { name: 'Workspace Views' }).getByRole('tab', { name: 'Crossbar' }).click();
+    await expect(page).toHaveURL(/#[0-9a-f]{48}&view=crossbar$/);
+
+    // Loading a blank matrix updates hash to all zeros while keeping the active pane
     await page.getByLabel('Load Template').selectOption('blank');
-    await expect(page).toHaveURL(/#0{48}$/);
+    await expect(page).toHaveURL(/#0{48}&view=crossbar$/);
 
-    // Navigating directly to a shared hash restores that exact design
+    // Navigating directly to a legacy bare hex hash still restores that exact design while preserving current pane
     await page.goto('/#4f0000007020000004000000000000000120080800844034');
-    await expect(page).toHaveURL(/#4f0000007020000004000000000000000120080800844034$/);
+    await expect(page).toHaveURL(/#4f0000007020000004000000000000000120080800844034&view=crossbar$/);
     await expect(page.getByTestId('global-status-pill')).toContainText('DRC OK');
+
+    // Navigating directly to a shared swimlanes permalink switches back to Swimlanes
+    await page.goto('/#4f0000007020000004000000000000000120080800844034&view=swimlanes');
+    await expect(page).toHaveURL(/#4f0000007020000004000000000000000120080800844034&view=swimlanes$/);
     await expect(page.locator('[data-stage-id="ota_5t"]')).toBeVisible();
+
+    // Navigating directly to a shared simulator permalink (and reloading) opens the Simulation pane
+    await page.goto('/#4f0000007020000004000000000000000120080800844034&view=simulation');
+    await page.reload();
+    await expect(page).toHaveURL(/#4f0000007020000004000000000000000120080800844034&view=simulation$/);
+    await expect(page.getByTestId('sim-plot-svg')).toBeVisible();
   });
 
   test('Auto-flips PMOS Current Mirror gates inward and places drain pills at D', async ({ page }) => {

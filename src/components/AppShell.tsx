@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { evaluateOrder, getActiveStageBlocks, solveMinimalTensionOrder } from '../core/auto-order';
 import { encodeConfigToHex } from '../core/bitstream';
 import { studioStore, type PresetName } from '../core/store';
+import type { ViewMode } from '../core/types';
 import { BITSTREAM_EXAMPLES, BITSTREAM_EXAMPLE_GROUPS } from '../hardware/bitstream-examples';
 import {
   createBlankConfig,
@@ -18,7 +19,16 @@ import { CrossbarView } from './views/CrossbarView';
 import { SimulationView } from './views/SimulationView';
 import { SwimlanesView } from './views/SwimlanesView';
 
-const HEX_HASH_RE = /^#?(?:0x)?([0-9a-fA-F]{48})$/;
+const HEX_HASH_RE = /^#?(?:0x)?([0-9a-fA-F]{48})(?:[&?]view=([a-zA-Z_-]+))?$/;
+
+function parseViewParam(raw: string | undefined): ViewMode | null {
+  if (!raw) return null;
+  const v = raw.toLowerCase();
+  if (v === 'simulation' || v === 'simulator' || v === 'sim') return 'simulation';
+  if (v === 'crossbar') return 'crossbar';
+  if (v === 'swimlanes' || v === 'editor') return 'swimlanes';
+  return null;
+}
 
 let templateHexIndex: Map<string, string> | null = null;
 
@@ -70,25 +80,36 @@ export function AppShell() {
     });
   }, []);
 
-  // Load shared design from URL hash on initial load and on manual hash changes
+  // Load shared design and active pane from URL hash on initial load and on manual hash changes
   useEffect(() => {
     const loadFromHash = (showToast: boolean) => {
       const m = HEX_HASH_RE.exec(window.location.hash);
       if (!m) return false;
       const hashHex = m[1]!.toLowerCase();
-      const currentHex = (studioStore.getState().bitstream.hex_48 ?? encodeConfigToHex(studioStore.getState().config)).toLowerCase();
+      const hashView = parseViewParam(m[2]);
+      const currentState = studioStore.getState();
+      const currentHex = (currentState.bitstream.hex_48 ?? encodeConfigToHex(currentState.config)).toLowerCase();
+
+      let changed = false;
       if (hashHex === currentHex) {
         setSelectedTemplate(matchTemplateByHex(hashHex));
-        return false;
-      }
-      const res = studioStore.importHex(hashHex);
-      if (res.ok) {
-        setSelectedTemplate(matchTemplateByHex(hashHex));
-        if (showToast) {
-          announce('Loaded shared design from URL');
+      } else {
+        const res = studioStore.importHex(hashHex);
+        if (res.ok) {
+          setSelectedTemplate(matchTemplateByHex(hashHex));
+          changed = true;
         }
       }
-      return res.ok;
+
+      if (hashView && studioStore.getState().config.studio_ui.active_view !== hashView) {
+        studioStore.setView(hashView);
+        changed = true;
+      }
+
+      if (changed && showToast) {
+        announce('Loaded shared design from URL');
+      }
+      return changed;
     };
     loadFromHash(true);
     hashReadyRef.current = true;
@@ -97,16 +118,17 @@ export function AppShell() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  // Keep URL hash synchronized with the current 48-char bitstream without polluting history
+  // Keep URL hash synchronized with the current 48-char bitstream and active pane without polluting history
   useEffect(() => {
     if (!hashReadyRef.current) return;
     const currentState = studioStore.getState();
     const hex = (currentState.bitstream.hex_48 ?? encodeConfigToHex(currentState.config)).toLowerCase();
-    const targetHash = `#${hex}`;
+    const view = currentState.config.studio_ui.active_view;
+    const targetHash = `#${hex}&view=${view}`;
     if (window.location.hash.toLowerCase() !== targetHash) {
       window.history.replaceState(null, '', targetHash);
     }
-  }, [state.bitstream.hex_48, state.config]);
+  }, [state.bitstream.hex_48, state.config.studio_ui.active_view, state.config]);
 
   useEffect(() => {
     const onBeforePrint = () => setIsPrinting(true);
