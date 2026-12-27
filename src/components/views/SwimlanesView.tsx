@@ -446,6 +446,38 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
   const inverterFlipped = new Map<string, boolean>();
   const stackedFlipped = new Map<string, boolean>();
   const diffSwapped = new Map<string, boolean>();
+  const standaloneCy = new Map<string, number>();
+
+  // Vertically stack same-polarity standalone FETs when one device's open-rail source connects
+  // to another device's drain (source followers & cascodes) so current flows naturally top-to-bottom:
+  // - NMOS with open gnd_tie feeding another NMOS drain -> upper band (cy = 174)
+  // - PMOS with open vdd_tie fed by another PMOS drain -> lower band (cy = 326)
+  const resolveStandaloneCy = (stageId: string, fetId: 'pmos_left' | 'pmos_right' | 'nmos_left' | 'nmos_right'): number => {
+    const fet = fets[fetId];
+    const isPmos = fet.type === 'pmos_programmable';
+    const srcBus = fet.source[0];
+    if (srcBus) {
+      const srcNet = netlist.nodeToNet[`${fetId}.source`];
+      if (srcNet) {
+        const info = netlist.nets[srcNet];
+        const railTieClosed = Boolean(isPmos ? fet.vdd_tie?.closed : fet.gnd_tie?.closed);
+        if (!railTieClosed && info) {
+          const samePolarityPrefix = isPmos ? 'pmos_' : 'nmos_';
+          const matchesPeerDrain = info.terminals.some(
+            (t) => t !== `${fetId}.drain` && t.startsWith(samePolarityPrefix) && t.endsWith('.drain'),
+          );
+          if (matchesPeerDrain) {
+            const elevated = isPmos ? 326 : 174;
+            standaloneCy.set(stageId, elevated);
+            return elevated;
+          }
+        }
+      }
+    }
+    const base = isPmos ? 174 : 326;
+    standaloneCy.set(stageId, base);
+    return base;
+  };
 
   // Compute outer attachment coordinate for a pill straddling a box edge (1/4 outside, 3/4 inside),
   // tucked 3px underneath the rounded pill capsule so wires never leave sub-pixel gaps.
@@ -557,7 +589,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
       const fetId = id === 'discharge_nmos' ? 'nmos_right' : id;
       const fet = fets[fetId as keyof typeof fets];
       const isPmos = fet.type === 'pmos_programmable';
-      const cy = isPmos ? 174 : 326;
+      const cy = resolveStandaloneCy(id, fetId as 'pmos_left' | 'pmos_right' | 'nmos_left' | 'nmos_right');
       const facing = resolveFetFacing(fetId, colIdx);
       standaloneFacing.set(id, facing);
       const boxLeft = x0 + 26;
@@ -724,7 +756,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
     } else if (id === 'discharge_nmos' || id === 'nmos_right' || id === 'pmos_right' || id === 'pmos_left' || id === 'nmos_left') {
       const fetId = id === 'discharge_nmos' ? 'nmos_right' : id;
       const isPmos = fets[fetId as keyof typeof fets].type === 'pmos_programmable';
-      const cy = isPmos ? 174 : 326;
+      const cy = standaloneCy.get(id) ?? (isPmos ? 174 : 326);
       boxObstacles.push({ colIndex: colIdx, x1: x0 + 26, x2: x0 + COL_W - 26, y1: cy - 58, y2: cy + 62 });
     }
   });
@@ -1947,7 +1979,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
             const fetId = id === 'discharge_nmos' ? 'nmos_right' : id;
             const fet = fets[fetId as keyof typeof fets];
             const isPmos = fet.type === 'pmos_programmable';
-            const cy = isPmos ? 174 : 326;
+            const cy = standaloneCy.get(id) ?? (isPmos ? 174 : 326);
             const facing = standaloneFacing.get(id) ?? 'left';
             const sdX = facing === 'right' ? cx - 8 : cx + 8;
             const boxLeft = x0 + 26;
@@ -1959,7 +1991,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
 
             return (
               <g key={id}>
-                {id === 'discharge_nmos' && !config.studio_ui.placed_devices.pmos_right && (
+                {id === 'discharge_nmos' && cy > 250 && !config.studio_ui.placed_devices.pmos_right && (
                   <g>
                     <rect
                       x={x0 + 28}

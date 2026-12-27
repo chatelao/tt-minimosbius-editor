@@ -280,9 +280,21 @@ export function routeSignalWires(
         );
 
       let yTrack: number;
-      if (useTopTrack) {
+      const bottomPins = sorted.filter((a) => a.dir === 'bottom');
+      const topPins = sorted.filter((a) => a.dir === 'top');
+      const maxBottomY = bottomPins.length > 0 ? Math.max(...bottomPins.map((a) => a.y)) : -Infinity;
+      const minTopY = topPins.length > 0 ? Math.min(...topPins.map((a) => a.y)) : Infinity;
+      const midBandY =
+        hasTopPin && hasBottomPin && maxBottomY < minTopY
+          ? Math.round((maxBottomY + minTopY) / 2)
+          : null;
+
+      if (midBandY !== null && !hitsIntermediateBox(midBandY)) {
+        // Opposing bottom-of-upper-FET -> top-of-lower-FET net (source follower / cascode):
+        // route cleanly across the open horizontal corridor between both device rows.
+        yTrack = midBandY;
+      } else if (useTopTrack) {
         const horizYs = sorted.filter((a) => a.dir === 'left' || a.dir === 'right').map((a) => a.y);
-        const minTopY = Math.min(...sorted.filter((a) => a.dir === 'top').map((a) => a.y));
         const minHorizY = horizYs.length > 0 ? Math.min(...horizYs) : Infinity;
         const preferredY =
           minHorizY < minTopY - 20
