@@ -86,7 +86,7 @@ export function AppShell() {
       const m = HEX_HASH_RE.exec(window.location.hash);
       if (!m) return false;
       const hashHex = m[1]!.toLowerCase();
-      const hashView = parseViewParam(m[2]);
+      const hashView = parseViewParam(m[2]) ?? 'swimlanes';
       const currentState = studioStore.getState();
       const currentHex = (currentState.bitstream.hex_48 ?? encodeConfigToHex(currentState.config)).toLowerCase();
 
@@ -101,7 +101,7 @@ export function AppShell() {
         }
       }
 
-      if (hashView && studioStore.getState().config.studio_ui.active_view !== hashView) {
+      if (studioStore.getState().config.studio_ui.active_view !== hashView) {
         studioStore.setView(hashView);
         changed = true;
       }
@@ -119,12 +119,13 @@ export function AppShell() {
   }, []);
 
   // Keep URL hash synchronized with the current 48-char bitstream and active pane without polluting history
+  // Swimlanes is the default view and omits the &view= parameter.
   useEffect(() => {
     if (!hashReadyRef.current) return;
     const currentState = studioStore.getState();
     const hex = (currentState.bitstream.hex_48 ?? encodeConfigToHex(currentState.config)).toLowerCase();
     const view = currentState.config.studio_ui.active_view;
-    const targetHash = `#${hex}&view=${view}`;
+    const targetHash = view === 'swimlanes' ? `#${hex}` : `#${hex}&view=${view}`;
     if (window.location.hash.toLowerCase() !== targetHash) {
       window.history.replaceState(null, '', targetHash);
     }
