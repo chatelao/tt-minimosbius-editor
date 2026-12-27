@@ -491,6 +491,9 @@ export class StudioStore {
   importHex(hexText: string): { ok: boolean; error?: string } {
     try {
       const parsed = parseHexToConfig(hexText, this.config);
+      if (!parsed.studio_ui.order_locked) {
+        parsed.studio_ui.stage_order = [];
+      }
       this.commit(() => parsed);
       return { ok: true };
     } catch (err) {
@@ -506,6 +509,7 @@ export class StudioStore {
       base.hardware_interface.analog_supply_v = prev.hardware_interface.analog_supply_v;
       base.hardware_interface.analog_pins = { ...prev.hardware_interface.analog_pins };
       base.studio_ui.active_view = prev.studio_ui.active_view;
+      base.studio_ui.stage_order = [];
       const parsed = parseHexToConfig(hexText, base);
       this.commit(() => parsed);
       return { ok: true };

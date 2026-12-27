@@ -342,6 +342,15 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     await expect(page.getByTestId('global-status-pill')).toContainText('DRC OK');
     await expect(page.locator('[data-wire-dropdown="nmos_right.source"]')).toBeVisible();
 
+    // Lab 2 NMOS mirror renders left-to-right (nmos_left before discharge_nmos) with zero crossings
+    await page.getByLabel('Load Template').selectOption('hex:lab2_nmos_mirror');
+    await expect(page.getByTestId('global-status-pill')).toContainText('DRC OK');
+    const stageIds = await page.locator('svg[aria-label="Current-Flow Swimlanes Schematic"] [data-stage-id]').evaluateAll(
+      (els) => els.map((e) => e.getAttribute('data-stage-id')),
+    );
+    expect(stageIds.indexOf('nmos_left')).toBeLessThan(stageIds.indexOf('discharge_nmos'));
+    await expect(page.locator('[data-wire-crossing="true"]')).toHaveCount(0);
+
     // ex14_diff_pga keeps all routed signal wire vertices strictly inside SVG viewBox
     await page.getByLabel('Load Template').selectOption('hex:ex14_diff_pga');
     const outOfBounds = await page.evaluate(() => {
