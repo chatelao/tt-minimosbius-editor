@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import type { DrcIssue } from '../core/types';
 import { studioStore, type StudioDerivedState } from '../core/store';
-import { webSerialStubTransport } from '../core/flash-transport';
+import { webSerialTransport, type FlashProgress } from '../core/flash-transport';
 import { BRIDGE_IDS } from '../hardware/hardware-map';
 import { getBusLineHex } from './symbols/busColors';
 
@@ -14,6 +14,9 @@ export function RightInspector({ state }: RightInspectorProps) {
   const [previewIssueId, setPreviewIssueId] = useState<string | null>(null);
   const [copyMsg, setCopyMsg] = useState<string | null>(null);
   const [flashMsg, setFlashMsg] = useState<string | null>(null);
+  const [flashProgress, setFlashProgress] = useState<FlashProgress | null>(null);
+  const [boardConnected, setBoardConnected] = useState(() => webSerialTransport.isConnected());
+  const [isFlashing, setIsFlashing] = useState(false);
 
   const { budget, drc, bitstream, yamlText, config } = state;
 
@@ -292,23 +295,78 @@ export function RightInspector({ state }: RightInspectorProps) {
                 </button>
                 <button
                   type="button"
+                  class="btn"
+                  disabled={isFlashing}
+                  onClick={async () => {
+                    if (boardConnected) {
+                      await webSerialTransport.disconnect();
+                      setBoardConnected(false);
+                      setFlashProgress(null);
+                      setFlashMsg('Disconnected from USB-Serial bridge.');
+                      return;
+                    }
+                    const res = await webSerialTransport.connect();
+                    setBoardConnected(webSerialTransport.isConnected());
+                    setFlashMsg(res.message);
+                  }}
+                >
+                  {boardConnected ? 'Disconnect Board' : 'Connect Board'}
+                </button>
+                <button
+                  type="button"
                   class="btn btn-primary"
-                  disabled={!bitstream.flashable}
+                  disabled={!bitstream.flashable || isFlashing}
                   title={
                     bitstream.flashable
                       ? 'Shift 192 bits into tt_um_tnt_mosbius'
                       : `Hard-blocked: ${bitstream.blockingReasons.join('; ')}`
                   }
                   onClick={async () => {
-                    const res = await webSerialStubTransport.flash(bitstream);
-                    setFlashMsg(res.message);
+                    setIsFlashing(true);
+                    try {
+                      const res = await webSerialTransport.flash(bitstream, (p) => {
+                        setFlashProgress(p);
+                        setFlashMsg(p.message);
+                      });
+                      setBoardConnected(webSerialTransport.isConnected());
+                      setFlashMsg(res.message);
+                    } finally {
+                      setIsFlashing(false);
+                    }
                   }}
                 >
-                  Flash Chip [ui_in]
+                  {isFlashing ? 'Flashing…' : 'Flash Chip [ui_in]'}
                 </button>
               </div>
+              {flashProgress && (
+                <div
+                  style={{ marginTop: '6px', height: '5px', background: '#e2e8f0', borderRadius: '999px', overflow: 'hidden' }}
+                  role="progressbar"
+                  aria-valuenow={flashProgress.percent}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
+                  <div
+                    style={{
+                      width: `${flashProgress.percent}%`,
+                      height: '100%',
+                      background: flashProgress.stage === 'error' ? '#dc2626' : '#16a34a',
+                      transition: 'width 160ms ease',
+                    }}
+                  />
+                </div>
+              )}
               {flashMsg && (
-                <div style={{ fontSize: '11px', marginTop: '6px', color: 'var(--text-secondary)' }}>{flashMsg}</div>
+                <div
+                  data-testid="flash-status-msg"
+                  style={{
+                    fontSize: '11px',
+                    marginTop: '6px',
+                    color: flashProgress?.stage === 'error' ? '#991b1b' : 'var(--text-secondary)',
+                  }}
+                >
+                  {flashMsg}
+                </div>
               )}
             </div>
 

@@ -692,11 +692,13 @@ Runs synchronously on every state transition (`< 1 ms` budget for 170 switches).
 - Live Status Pill: Green `Auto-Sync 192-bit · DRC OK` | Amber `DRC Warning (N)` | Red `DRC Blocked` | Slate `Bit Map Pending`.
 - `Flash Chip [ui_in]`: disabled with explanatory tooltip whenever `bitstream.flashable === false` (or no hardware transport connected).
 
-### 9.2 View 1 — Top-Down Schematic Canvas (`CanvasView.tsx`)
+### 9.2 View 1 — Top-Down Schematic Canvas (`CanvasView.tsx`) *(Superseded)*
+> **Status:** *Superseded by Current-Flow Swimlanes (`SwimlanesView.tsx`).* The shipped workspace uses the unified 3-tab shell (`Swimlanes` | `Crossbar` | `Simulation`), eliminating the duplicate canvas view.
+
 - `VAPWR (+3.3V)` top rail, `VGND (0.0V)` bottom rail; PMOS `S↑ / D↓`, NMOS `D↑ / S↓`.
 - **Left Singleton Silicon Inventory:** Live remaining stock (`5T-OTA (0/1)`, `Diff Pairs (2/2)`, `Standalone PMOS (1/2)`, `Standalone NMOS (0/2)`, `Current Sources (4/4)`), using recognizable schematic symbols (never abstract dots). Depleted items visually disabled.
 - **Off-Chip Breadboard Margin:** Dashed boundary box isolating `R_ext`, `C_ext`, and `ua[1..5]` pads from on-die silicon.
-- **Right Tabbed Inspector:** `Crossbar` (compact live mini-matrix) | `Budget & DRC` (progress bars + Click-to-Fix cards) | `YAML / Hex` (live projection + `Copy YAML`, `Download .yaml`, `Copy 48-Char Hex`).
+- **Right Tabbed Inspector:** `Crossbar` (compact live mini-matrix) | `Budget & DRC` (progress bars + Click-to-Fix cards) | `YAML / Hex` (live projection + `Copy YAML`, `Download .yaml`, `Copy 48-Char Hex`, `Connect Board`, `Flash Chip [ui_in]`).
 
 ### 9.3 View 2 — Current-Flow Swimlanes (`SwimlanesView.tsx`)
 - Vertical stage columns with **dot/no-dot CMOS notation** (PMOS = `○—|`, NMOS = `—|`).
@@ -751,8 +753,8 @@ Four orthogonal pre-attentive channels:
 | **6** | **Bus Popover, Pinning & Click-to-Fix** | `BusPopover.tsx` (viewport-aware, Bridge A-B toggle, `R_on` hops, `Pin Net (Locked)`), inline green linear width steppers (`1–4×` / `2–8×`), Click-to-Fix UI. | Phases 3–5 | Popover never overlaps anchor; bridge toggle updates all views atomically; Click-to-Fix preview/apply/undo verified. |
 | **7** | **QA, A11y, Perf & Single-File Packaging** | Playwright E2E suite, keyboard/ARIA audit, `prefers-reduced-motion`, offline single-file smoke test (`dist/index.html`). | Phases 0–6 | All unit, property, golden, and E2E tests pass; offline bundle loads with 0 console errors. |
 | **8 (Batch 1)** | **Swimlanes Rendering v2.1 & Split Current Sources** | Split P-/N-Current Source inventory tiles + `CurrentSourceSvg`, overhanging breadboard pin boxes, zero-gap pill tucking, hopped gray `IBIAS` paths, span-ordered tracks, extended stage auto-flip (`f240089`). | Phase 7 | **Completed (`f240089`)** — 71 unit tests + 9 Playwright E2E tests green; 0 crossings on Mini-555. |
-| **9 (Batch 2)** | **Interactive Websimulation (`Kennkurven` & `Signalgeneratoren`)** | Native TypeScript all-region EKV v2.6 MNA analog engine (`CMOS5L 5.0V`, `SKY130 3.3V`, `GF180mcu 5.0V`), per-pad SMU/waveform generators (`ua[0..5]`), family-of-curves DC sweeps, transient oscilloscope, `.spice`/`.csv` export (**§16**). | Batch 1 | `< 20 ms` DC/transient solves, offline `file://` single-file `< 550 KB`, physics unit tests + E2E green. |
-| **10 (Batch 3)** | **Hardware WebSerial `Flash to Board`** | Real WebSerial RP2040 Tiny Tapeout bridge transport in `flash-transport.ts` (`ctrl[191]` MSB-first shift with `enable=0`, latch & readback verify) + connection/progress UI in `RightInspector.tsx`. | Batch 2 | Fail-closed `flashable` gate preserved; live serial shift & readback verified. |
+| **9 (Batch 2)** | **Interactive Websimulation (`Kennkurven` & `Signalgeneratoren`)** | Native TypeScript all-region EKV v2.6 MNA analog engine (`CMOS5L 5.0V`, `SKY130 3.3V`, `GF180mcu 5.0V`), per-pad SMU/waveform generators (`ua[0..5]`), family-of-curves DC sweeps, transient oscilloscope, `.spice`/`.csv` export (**§16**). | Batch 1 | **Completed (`8eead14`)** — EKV v2.6 physics tests + E2E green; offline `file://` single-file `dist/index.html` green. |
+| **10 (Batch 3)** | **Hardware WebSerial `Flash to Board` & `BusPopover` Wiring** | Real WebSerial RP2040 Tiny Tapeout bridge transport in `flash-transport.ts` (`ctrl[191]` MSB-first shift, readback verify) + `Connect Board` / progress UI in `RightInspector.tsx`; `BusPopover.tsx` wired to right-click on Swimlanes pills. | Batch 2 | **Completed** — Fail-closed `flashable` gate preserved; WebSerial & `BusPopover` unit + E2E tests green. |
 
 ---
 
@@ -790,14 +792,14 @@ Four orthogonal pre-attentive channels:
 
 ---
 
-## 14. Open Questions & Review Sign-Off Checklist (For Gemini Neon & User)
+## 14. Open Questions & Review Sign-Off Checklist *(All Resolved)*
 
-With all hardware unknowns now resolved from `smunaut/ttsky-mini-mosbius`, `smunaut/ttgf-mini-mosbius`, and `mosbius.html`, only **4 product/engineering choices** remain before starting Phase 0:
+All four product/engineering choices have been resolved and implemented:
 
-1. **Schema Version & Hardware Corrections (§2, §7):** Confirm adopting the silicon-truthful **`0.5.0-studio`** schema (`mult_1_4` `[1,2,3,4]` + `mult_2_8` `[2,4,6,8]`, strict Side-A/Side-B bus enums, `left_diode_tie` / `right_diode_tie`, `power_ties`, and `rail_bypass`) instead of the PDF's draft `0.4.0-studio` approximations.
-2. **UI Framework Choice:** Prefer **Preact + TypeScript** (recommended for minimal single-file bundle) or **React 19 + TypeScript**?
-3. **Flashing Transport (`Flash Chip [ui_in]`):** Keep `Flash Chip` behind a stubbed transport adapter with **Copy 48-Char Hex**, **Import Hex (`mosbius.html` compatible)**, and **Download YAML** in v1, or target a specific bridge (e.g., WebSerial / RP2040 Tiny Tapeout demo board)?
-4. **Floating-Gate Severity:** Should `OTA_LOAD_FLOATING` and `FLOATING_GATE` be hard-blocking `ERROR`s preventing hex export/flashing, or ack-able `WARNING`s?
+1. **Schema Version & Hardware Corrections (§2, §7):** ✅ Adopted silicon-truthful **`0.5.0-studio`** schema (`mult_1_4` `[1,2,3,4]` + `mult_2_8` `[2,4,6,8]`, strict Side-A/Side-B bus enums, `left_diode_tie` / `right_diode_tie`, `power_ties`, and `rail_bypass`).
+2. **UI Framework Choice:** ✅ Shipped with **Preact + TypeScript** (`vite-plugin-singlefile`).
+3. **Flashing Transport (`Flash Chip [ui_in]`):** ✅ Implemented real **WebSerial RP2040 Tiny Tapeout bridge transport** (`src/core/flash-transport.ts`, `MOSBIUS_LOAD <hex48> <bits192>` MSB-first with readback verification and progress bar in `RightInspector.tsx`), alongside **Copy 48-Char Hex**, **Import Hex**, and **Download YAML**.
+4. **Floating-Gate Severity:** ✅ Configurable via **`strict_drc`** in Settings (default: non-blocking `WARNING`s; blocks flashing when strict mode is enabled).
 
 ---
 

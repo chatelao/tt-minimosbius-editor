@@ -389,4 +389,35 @@ test.describe('Mini-MOSbius Studio E2E', () => {
     });
     expect(outOfBounds).toHaveLength(0);
   });
+
+  test('opens BusPopover on wire-pill right-click with R_on readout, lock toggle, and exposes Connect Board UI', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 860 });
+    await page.goto('/');
+
+    // Right-click a Swimlanes wire pill to open BusPopover
+    const pill = page.locator('[data-wire-dropdown="pmos_left.gate"]');
+    await pill.click({ button: 'right' });
+
+    const popover = page.getByRole('dialog', { name: 'Assign Bus Node' });
+    await expect(popover).toBeVisible();
+    await expect(popover).toContainText('Series Path:');
+    await expect(popover).toContainText('R_on');
+
+    // Toggle Pin Net lock inside the popover and confirm the pill marks itself locked
+    await popover.getByRole('button', { name: 'Pin Net' }).click();
+    await expect(popover.getByRole('button', { name: '🔒 Pin Net (Locked)' })).toBeVisible();
+    await expect(popover.getByRole('button', { name: 'Auto-Route' })).toBeDisabled();
+    await expect(pill).toHaveAttribute('data-pin-locked', 'true');
+
+    // Escape closes the popover cleanly
+    await page.keyboard.press('Escape');
+    await expect(popover).toHaveCount(0);
+
+    // YAML / Hex tab exposes real Connect Board & Flash Chip controls
+    await page.getByRole('tablist', { name: 'Inspector Tabs' }).getByRole('tab', { name: 'YAML / Hex' }).click();
+    await expect(page.getByRole('button', { name: 'Connect Board' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Flash Chip [ui_in]' })).toBeEnabled();
+  });
 });

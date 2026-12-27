@@ -7,6 +7,7 @@ import { studioStore, type StudioDerivedState } from '../../core/store';
 import { getPcbPinLabel, getLegalBusesForTerminal, type AnalogUaPin } from '../../hardware/hardware-map';
 import { DEVICE_DND_MIME } from '../InventorySidebar';
 import { getBusLineHex, getRowFromBus } from '../symbols/busColors';
+import { BusPopover, type PopoverTarget } from './BusPopover';
 
 interface SwimlanesViewProps {
   state: StudioDerivedState;
@@ -183,6 +184,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
   };
 
   const [isDragOver, setIsDragOver] = useState(false);
+  const [popoverTarget, setPopoverTarget] = useState<PopoverTarget | null>(null);
 
   const PLACEABLE_IDS = new Set([
     'ota_5t',
@@ -1149,6 +1151,8 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
     // Legal rows that can be bridged
     const legalRows = [...new Set(legal.map((b) => getRowFromBus(b)))];
 
+    const isLocked = Boolean(config.studio_ui.pin_locks[lockKey]);
+
     return (
       <foreignObject
         key={lockKey}
@@ -1160,6 +1164,24 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
       >
         <div
           data-wire-dropdown={lockKey}
+          data-pin-locked={isLocked ? 'true' : undefined}
+          title="Right-click for Bus Inspector (Bridge A-B, R_on hops, Pin Lock, Auto-Route)"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+            setPopoverTarget({
+              deviceId: opts.deviceId,
+              terminal: opts.terminal,
+              terminalNode: opts.terminalNode,
+              currentBus: opts.currentBus ?? null,
+              anchorRect: {
+                top: rect.top,
+                left: rect.left,
+                bottom: rect.bottom,
+                right: rect.right,
+              },
+            });
+          }}
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -1169,7 +1191,9 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
             padding: '0 6px 0 5px',
             height: `${PILL_H}px`,
             width: `${pillW}px`,
-            boxShadow: '0 1px 2px rgba(15, 23, 42, 0.24)',
+            boxShadow: isLocked
+              ? '0 0 0 1.5px #fbbf24, 0 1px 2px rgba(15, 23, 42, 0.24)'
+              : '0 1px 2px rgba(15, 23, 42, 0.24)',
           }}
         >
           <select
@@ -1266,7 +1290,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
           Schematic Editor — Current-Flow Swimlanes Mode
         </strong>
         <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-          Dot-PMOS (○—|) · No-Dot-NMOS (—|)
+          Right-click pill: Bridge · R_on · Lock · Auto-Route &nbsp;|&nbsp; Dot-PMOS (○—|) · No-Dot-NMOS (—|)
         </span>
       </div>
 
@@ -2898,6 +2922,14 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
         {/* 5. Topmost Layer: Box-Edge Port Dropdown Pills (1/4 outside, 3/4 inside) */}
         <g data-testid="port-pills-layer">{pillNodes}</g>
       </svg>
+
+      {popoverTarget && (
+        <BusPopover
+          target={popoverTarget}
+          state={state}
+          onClose={() => setPopoverTarget(null)}
+        />
+      )}
     </div>
   );
 }
