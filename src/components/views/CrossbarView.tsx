@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { isSwitchClosed } from '../../core/bitstream';
 import { studioStore, type StudioDerivedState } from '../../core/store';
-import type { BridgeId, ColumnGroup } from '../../core/types';
+import type { ColumnGroup } from '../../core/types';
 import { BRIDGE_IDS, HARDWARE_MAP } from '../../hardware/hardware-map';
 import { getBusLineHex } from '../symbols/busColors';
 
@@ -168,7 +168,6 @@ export function CrossbarView({ state }: CrossbarViewProps) {
               const bridged = config.buses.center_bridges[brId].closed;
               const y = rowY(row);
               const centerX = colX(13);
-              const leftEnd = leftPad + colW * 13;
               const rightStart = leftPad + colW * 14;
 
               return (
@@ -187,7 +186,7 @@ export function CrossbarView({ state }: CrossbarViewProps) {
                   />
                   {/* Side B horizontal line */}
                   <line
-                    x1={bridged ? centerX + 6 : centerX + 6}
+                    x1={centerX + 6}
                     y1={y}
                     x2={svgW - 42}
                     y2={y}

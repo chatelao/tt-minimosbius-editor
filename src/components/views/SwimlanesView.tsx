@@ -1121,7 +1121,7 @@ export function SwimlanesView({ state }: SwimlanesViewProps) {
     edge: 'left' | 'right' | 'top' | 'bottom';
   }) => {
     const legal = getLegalBusesForTerminal(opts.deviceId, opts.terminal);
-    const { displayLabel, selectW, pillW } = measurePill(opts.currentBus);
+    const { selectW, pillW } = measurePill(opts.currentBus);
     const row = opts.currentBus ? getRowFromBus(opts.currentBus) : 1;
     const aaPillColors: Record<number, string> = {
       1: '#0369a1',
