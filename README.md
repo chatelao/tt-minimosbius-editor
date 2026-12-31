@@ -31,6 +31,13 @@ npm run build       # Type-check & build single-file dist/index.html
 npm run test:e2e    # Playwright end-to-end tests against dist/index.html
 ```
 
+## DevKit firmware emulation
+
+WebSerial flashing speaks the MicroPython raw REPL used by `tt-micropython-firmware`. Tests run the generated
+script against the real firmware's Python classes plus a cycle-accurate 192-bit chain model
+(`tests/emulator/`). Run `./scripts/fetch-tt-firmware.sh` once, then `npm test`
+(set `TT_REQUIRE_FIRMWARE=1` to fail instead of skip). Upstream change requests: [docs/FIRMWARE_REQUESTS.md](docs/FIRMWARE_REQUESTS.md).
+
 ## Documentation
 
 - [BITSTREAM_EXAMPLES.md](BITSTREAM_EXAMPLES.md) — Curated lab circuits and verified 48-character hex bitstreams

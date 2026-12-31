@@ -1,68 +1,49 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { compileBitstream } from '../../src/core/bitstream';
 import { runDrc } from '../../src/core/drc';
 import {
+  buildMosbiusDeviceScript,
   createWebSerialTransport,
-  formatBridgeFrame,
+  ibiasMicroampsToLevel,
   type FlashProgress,
-  type SerialApiLike,
   type SerialPortLike,
 } from '../../src/core/flash-transport';
 import { extractNetlist } from '../../src/core/netlist';
 import { createMini555Preset } from '../../src/hardware/presets';
+import {
+  firmwareAvailable,
+  requireFirmware,
+  startEmulator,
+  type Emulator,
+} from '../helpers/devkit-emulator';
 
-function makeMockSerial(replyLine: string | null): {
-  serial: SerialApiLike;
-  written: string[];
-  closeSpy: ReturnType<typeof vi.fn>;
-} {
-  const written: string[] = [];
-  const decoder = new TextDecoder();
-  const encoder = new TextEncoder();
-  const closeSpy = vi.fn(async () => {});
+const cfg = createMini555Preset();
+const compiled = compileBitstream(cfg, runDrc(cfg, extractNetlist(cfg)));
+const MINI555_HEX = '4f0000007020000004000000000000000120080800844034';
 
-  const port: SerialPortLike = {
-    open: vi.fn(async () => {}),
-    close: closeSpy,
-    getInfo: () => ({ usbVendorId: 0x2e8a, usbProductId: 0x000a }),
-    writable: new WritableStream<Uint8Array>({
-      write(chunk) {
-        written.push(decoder.decode(chunk));
-      },
-    }),
-    readable:
-      replyLine === null
-        ? null
-        : new ReadableStream<Uint8Array>({
-            start(controller) {
-              controller.enqueue(encoder.encode(`${replyLine}\n`));
-              controller.close();
-            },
-          }),
-  };
+const FAST = { settleMs: 0, chunkDelayMs: 0, replTimeoutMs: 3000, execTimeoutMs: 8000 };
 
-  return {
-    serial: { requestPort: vi.fn(async () => port) },
-    written,
-    closeSpy,
-  };
-}
-
-describe('WebSerial RP2040 Flash Transport', () => {
-  const cfg = createMini555Preset();
-  const compiled = compileBitstream(cfg, runDrc(cfg, extractNetlist(cfg)));
-
-  it('formats MSB-first MOSBIUS_LOAD frame with exact 192 bits', () => {
-    const frame = formatBridgeFrame(compiled);
-    expect(frame.startsWith(`MOSBIUS_LOAD ${compiled.hex_48} `)).toBe(true);
-    const bitsPart = frame.trim().split(' ')[2]!;
-    expect(bitsPart).toMatch(/^[01]{192}$/);
+describe('device script', () => {
+  it('embeds 192 bits, the project, and keeps enable low before shifting', () => {
+    const s = buildMosbiusDeviceScript(compiled, { verify: true });
+    expect(s).toMatch(/[01]{192}/);
+    expect(s).toContain('tt_um_tnt_mosbius');
+    expect(s).toContain('probe');
   });
+  it('rejects bad project names', () => {
+    expect(() => buildMosbiusDeviceScript(compiled, { project: 'x"; import os' })).toThrow();
+  });
+  it('clamps ibias level', () => {
+    expect(ibiasMicroampsToLevel(-5)).toBe(0);
+    expect(ibiasMicroampsToLevel(1e9)).toBeLessThanOrEqual(0xffff);
+  });
+});
 
-  it('hard-blocks flashing when compiled.flashable is false without touching serial', async () => {
-    const mock = makeMockSerial(`OK ${compiled.hex_48}`);
-    const transport = createWebSerialTransport(() => mock.serial, 115200, 100);
-    const blocked = await transport.flash({
+describe('transport gating', () => {
+  it('blocks unflashable bitstreams without serial I/O', async () => {
+    const requestPort = vi.fn();
+    const t = createWebSerialTransport(() => ({ requestPort }), FAST);
+    const r = await t.flash({
       status: 'blocked_by_drc',
       flashable: false,
       bits: null,
@@ -70,43 +51,107 @@ describe('WebSerial RP2040 Flash Transport', () => {
       hamming_weight: null,
       blockingReasons: ['VAPWR_VGND_SHORT'],
     });
-    expect(blocked.ok).toBe(false);
-    expect(blocked.message).toContain('VAPWR_VGND_SHORT');
-    expect(mock.written).toHaveLength(0);
-    expect(mock.serial.requestPort).not.toHaveBeenCalled();
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain('VAPWR_VGND_SHORT');
+    expect(requestPort).not.toHaveBeenCalled();
   });
-
-  it('reports unavailable WebSerial cleanly when navigator.serial is absent', async () => {
-    const transport = createWebSerialTransport(() => null, 115200, 50);
-    expect(transport.isAvailable()).toBe(false);
-    const res = await transport.flash(compiled);
-    expect(res.ok).toBe(false);
-    expect(res.message).toContain('not available');
+  it('reports unavailable WebSerial', async () => {
+    const t = createWebSerialTransport(() => null, FAST);
+    expect(t.isAvailable()).toBe(false);
+    const r = await t.flash(compiled);
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain('not available');
   });
+  it('times out when the board never answers', async () => {
+    const port: SerialPortLike = {
+      readable: new ReadableStream<Uint8Array>({ start() {} }),
+      writable: new WritableStream<Uint8Array>({ write() {} }),
+      open: async () => {},
+      close: async () => {},
+    };
+    const t = createWebSerialTransport(() => ({ requestPort: async () => port }), {
+      ...FAST,
+      replTimeoutMs: 100,
+    });
+    const r = await t.flash(compiled);
+    expect(r.ok).toBe(false);
+  });
+});
 
-  it('connects, shifts 192 bits, verifies readback echo, and emits progress stages', async () => {
-    const mock = makeMockSerial(`OK ${compiled.hex_48}`);
-    const transport = createWebSerialTransport(() => mock.serial, 115200, 200);
+const emuDescribe = firmwareAvailable || requireFirmware ? describe : describe.skip;
+
+emuDescribe('against emulated tt-micropython-firmware v3.1.3', () => {
+  let emu: Emulator | null = null;
+  afterEach(() => emu?.kill());
+
+  function setup(flags: string[] = []) {
+    emu = startEmulator(flags);
+    return createWebSerialTransport(() => emu!.serial, FAST);
+  }
+
+  it('flashes Mini-555 exactly, verified, enable never high during clocks', async () => {
+    const t = setup();
     const stages: FlashProgress['stage'][] = [];
-
-    const res = await transport.flash(compiled, (p) => stages.push(p.stage));
-    expect(res.ok).toBe(true);
-    expect(res.verified).toBe(true);
-    expect(transport.isConnected()).toBe(true);
-    expect(mock.written.join('')).toBe(formatBridgeFrame(compiled));
-    expect(stages).toEqual(['validating', 'connecting', 'shifting', 'latching', 'verifying', 'done']);
-
-    await transport.disconnect();
-    expect(transport.isConnected()).toBe(false);
-    expect(mock.closeSpy).toHaveBeenCalledTimes(1);
+    const r = await t.flash(compiled, (p) => stages.push(p.stage));
+    expect(r.ok).toBe(true);
+    expect(r.verified).toBe(true);
+    expect(stages[0]).toBe('validating');
+    expect(stages.at(-1)).toBe('done');
+    const st = emu!.readState();
+    expect(st.ctrl_hex).toBe(MINI555_HEX);
+    expect(st.edges_with_enable_high).toBe(0);
+    expect(st.enabled_design).toBe('tt_um_tnt_mosbius');
+    await t.disconnect();
   });
 
-  it('fails cleanly when the bridge reports an error line', async () => {
-    const mock = makeMockSerial('ERR bad checksum');
-    const transport = createWebSerialTransport(() => mock.serial, 115200, 200);
-    const res = await transport.flash(compiled);
-    expect(res.ok).toBe(false);
-    expect(res.verified).toBe(false);
-    expect(res.message).toContain('bad checksum');
+  it('works when clk starts high', async () => {
+    const t = setup(['--start-clk-high']);
+    const r = await t.flash(compiled);
+    expect(r.ok).toBe(true);
+    expect(emu!.readState().ctrl_hex).toBe(MINI555_HEX);
+  });
+
+  it('flashes twice on one connection', async () => {
+    const t = setup();
+    expect((await t.flash(compiled)).ok).toBe(true);
+    expect((await t.flash(compiled)).ok).toBe(true);
+    expect(emu!.readState().ctrl_hex).toBe(MINI555_HEX);
+  });
+
+  it('fails when the project is missing', async () => {
+    const t = setup(['--no-mosbius']);
+    const r = await t.flash(compiled);
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/not found/i);
+  });
+
+  it('detects a stuck flop through readback', async () => {
+    const t = setup(['--stuck-flop', '2']);
+    const r = await t.flash(compiled);
+    expect(r.ok).toBe(false);
+    expect(r.verified).toBe(false);
+    expect(r.message).toMatch(/mismatch/i);
+  });
+
+  it('applies IBIAS despite the upstream level-setter typo', async () => {
+    const t = setup();
+    const r = await t.flash(compiled, undefined, { ibiasMicroamps: 10 });
+    expect(r.ok).toBe(true);
+    const st = emu!.readState();
+    expect(st.ibias.enabled).toBe(true);
+    expect(st.ibias.pwm_active).toBe(true);
+  });
+
+  it('fails IBIAS without a current source', async () => {
+    const t = setup(['--no-current-source']);
+    const r = await t.flash(compiled, undefined, { ibiasMicroamps: 10 });
+    expect(r.ok).toBe(false);
+  });
+
+  it('verify:false skips readback', async () => {
+    const t = setup();
+    const r = await t.flash(compiled, undefined, { verify: false });
+    expect(r.ok).toBe(true);
+    expect(r.verified).toBeFalsy();
   });
 });

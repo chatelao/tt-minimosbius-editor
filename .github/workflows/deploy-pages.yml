@@ -36,8 +36,13 @@ jobs:
       - name: Verify 192-bit hardware map
         run: npm run verify:hw
 
-      - name: Run unit & golden-vector tests
+      - name: Fetch tt-micropython-firmware (for DevKit emulation tests)
+        run: ./scripts/fetch-tt-firmware.sh
+
+      - name: Run unit, golden-vector & DevKit-emulation tests
         run: npm test
+        env:
+          TT_REQUIRE_FIRMWARE: "1"
 
       - name: Build single-file bundle
         run: npm run build
